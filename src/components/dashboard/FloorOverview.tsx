@@ -228,7 +228,11 @@ export function FloorOverview() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div
+        className={`grid grid-cols-1 gap-4 md:grid-cols-2 ${
+          sortedMachines.length <= 2 ? '' : 'xl:grid-cols-3'
+        }`}
+      >
         {sortedMachines.map((machine) => (
           <MachineCard
             key={machine.id}

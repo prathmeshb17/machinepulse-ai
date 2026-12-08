@@ -26,7 +26,7 @@ Small and mid-sized manufacturing enterprises (MSMEs) operate critical high-valu
 
 MachinePulse AI unifies plant-floor monitoring and maintenance execution into four tightly coupled pillars:
 
-1. **Real-Time Digital Twin & Fault Simulator:** Simulates a 6-machine Indian MSME factory floor (`CNC-01` through `CHL-06`) at 1 Hz (or `2.5x` Judge Demo speed) with interactive injection of `bearing_wear`, `thermal_overload`, and `phase_imbalance` faults plus CSV sensor log ingestion.
+1. **Real-Time Digital Twin & Fault Simulator:** Starts with a focused 2-machine presentation floor (`CNC-01` & `HYD-03`)—plus **Add Machine**, **Scan This Laptop/Device**, and **Upload CSV**—running at 1 Hz (or `2.5x` Guided Demo speed) with interactive `bearing_wear`, `thermal_overload`, and `phase_imbalance` fault injection.
 2. **Deterministic Industrial Anomaly, OEE & RUL Engine:** Pure TypeScript engineering math computing rolling Z-scores, status classification (`Healthy`, `Watch`, `Critical`), non-linear Remaining Useful Life (`rulHours`), live OEE, and INR (`₹`) downtime loss prevented.
 3. **Automated Work-Order Triage & Spare-Parts ROI Engine:** Auto-generates and escalates SLA-backed maintenance tickets (`Critical: 2h`, `Watch: 12h`), routes them to specialized teams, reserves matching storeroom spare parts, and quantifies verified Net Plant Savings & ROI Multiplier in `₹`.
 4. **AI Root-Cause & LOTO SOP Copilot (with Deterministic Edge Fallback):** Secure server-side `/api/copilot` route chaining Google Gemini (`gemini-2.5-flash`) → Groq (`llama-3.3-70b-versatile`) → a deterministic `copilotFallback` knowledge engine, delivering LOTO safety warnings, 5-step interactive technician SOP checklists, and a live Shift Engineer Chat assistant.
@@ -111,7 +111,7 @@ $$\text{Loss Prevented (₹)} = (\text{Unplanned Catastrophic Hrs} - \text{Plann
 
 ## 7. Assumptions & Limitations
 
-- **Simulated & CSV Telemetry:** Baseline sensor profiles (`CNC-01` to `CHL-06`) and INR downtime rates are modeled after typical Indian MSME machining, stamping, and utility equipment rather than live OPC-UA/MQTT PLC hardware streams.
+- **Simulated & CSV Telemetry:** Starter baseline profiles (`CNC-01`, `HYD-03`) and INR downtime rates are modeled after typical Indian MSME machining and stamping equipment rather than live OPC-UA/MQTT PLC hardware streams; additional machines can be added dynamically via **Add Machine**, **Upload CSV**, or local host scanning.
 - **CSV Schema:** Uploaded CSVs must include headers `timestamp,vibrationRms,temperatureC,currentA,rpm` (case-insensitive).
 - **Client-Session Persistence:** Fleet state, work orders, and spare-part inventory reset on full page reload (`Reset` restores factory baseline); a production rollout would persist telemetry to TimescaleDB/Postgres and connect via an edge MQTT broker.
 - **AI Fallback Mode:** Without `GEMINI_API_KEY` or `GROQ_API_KEY` configured in `.env.local`, `/api/copilot` seamlessly serves deterministic `Edge Rule Engine (Offline Safe)` diagnostics so demos never fail offline or hit rate limits.
