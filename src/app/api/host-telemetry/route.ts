@@ -48,6 +48,28 @@ async function sampleCpuUsagePct(): Promise<number> {
   return Math.max(0, Math.min(100, ((totalDiff - idleDiff) / totalDiff) * 100));
 }
 
+function resolveClockMhz(
+  cpus: os.CpuInfo[],
+  cpuModel: string,
+): number {
+  const reported =
+    cpus.length > 0
+      ? Math.round(
+          cpus.reduce((sum, cpu) => sum + (cpu.speed || 0), 0) / cpus.length,
+        )
+      : 0;
+  if (reported > 0) return reported;
+
+  const ghzMatch = /@\s*([\d.]+)\s*GHz/i.exec(cpuModel);
+  if (ghzMatch) {
+    const ghz = Number(ghzMatch[1]);
+    if (Number.isFinite(ghz) && ghz > 0) {
+      return Math.round(ghz * 1000);
+    }
+  }
+  return 2400;
+}
+
 export async function GET() {
   const cpus = os.cpus();
   const cpuUsagePct = await sampleCpuUsagePct();
@@ -57,25 +79,19 @@ export async function GET() {
   const memoryUsagePct =
     totalMemBytes > 0 ? (usedMemBytes / totalMemBytes) * 100 : 0;
 
-  const avgClockMhz =
-    cpus.length > 0
-      ? Math.round(
-          cpus.reduce((sum, cpu) => sum + (cpu.speed || 0), 0) / cpus.length,
-        )
-      : 2400;
-
   const cpuModel = (cpus[0]?.model ?? 'Local Host Processor').trim();
+  const avgClockMhz = resolveClockMhz(cpus, cpuModel);
   const coreCount = cpus.length;
   const totalMemGb = Number((totalMemBytes / 1_073_741_824).toFixed(1));
   const usedMemGb = Number((usedMemBytes / 1_073_741_824).toFixed(1));
 
-  // Map real host OS metrics transparently into the 4 MachinePulse telemetry channels
-  const vibrationRms = Number((1.2 + (cpuUsagePct / 100) * 3.0).toFixed(2));
+  // Calibrated so normal idle/moderate laptop usage stays Healthy (~46C, ~1.6 mm/s, ~21A)
+  const vibrationRms = Number((1.45 + (cpuUsagePct / 100) * 2.8).toFixed(2));
   const temperatureC = Number(
-    (38 + (cpuUsagePct / 100) * 36 + (memoryUsagePct / 100) * 10).toFixed(1),
+    (43 + (cpuUsagePct / 100) * 34 + (memoryUsagePct / 100) * 8).toFixed(1),
   );
   const currentA = Number(
-    (16 + (cpuUsagePct / 100) * 24 + (memoryUsagePct / 100) * 6).toFixed(1),
+    (18.5 + (cpuUsagePct / 100) * 24 + (memoryUsagePct / 100) * 5).toFixed(1),
   );
   const rpm = Math.max(400, avgClockMhz);
 

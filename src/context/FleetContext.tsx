@@ -266,7 +266,151 @@ export function FleetProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
 
+    const applyHostSnapshot = (payload: {
+      timestamp: string;
+      isCloudHosted: boolean;
+      host: Omit<LaptopHostSnapshot, 'isCloudHosted'>;
+      telemetry: {
+        vibrationRms: number;
+        temperatureC: number;
+        currentA: number;
+        rpm: number;
+      };
+    }) => {
+      setLaptopHostSnapshot({
+        ...payload.host,
+        isCloudHosted: payload.isCloudHosted,
+      });
+
+      setSimState((prev) => {
+        const hostId = 'HOST-PC';
+        const existing = prev.machines.find((m) => m.id === hostId);
+        const baseMachine: Machine = existing ?? {
+          id: hostId,
+          name: payload.host.cpuModel,
+          type: `${payload.host.coreCount}-Core System Monitor`,
+          zone: payload.isCloudHosted ? 'Your Browser Device' : 'This Laptop',
+          status: 'healthy',
+          healthScore: 100,
+          oee: {
+            availability: 96.5,
+            performance: 96.5,
+            quality: 99.3,
+            overall: 92.5,
+          },
+          rulHours: 1200,
+          hourlyDowntimeCostInr: 8000,
+          baseline: {
+            vibrationRms: 1.6,
+            temperatureC: 48.0,
+            currentA: 22.0,
+            rpm: Math.max(400, payload.host.avgClockMhz),
+          },
+          telemetry: [],
+        };
+
+        const { scoredPoint, analysis, oee } = evaluateTelemetryPoint(
+          {
+            timestamp: payload.timestamp,
+            ...payload.telemetry,
+          },
+          baseMachine.telemetry,
+          baseMachine,
+        );
+
+        const updatedHostMachine: Machine = {
+          ...baseMachine,
+          telemetry: [...baseMachine.telemetry, scoredPoint].slice(-40),
+          status: analysis.status,
+          healthScore: analysis.healthScore,
+          rulHours: analysis.rulHours,
+          oee,
+          lastAnalysis: analysis,
+        };
+
+        const nextMachines = existing
+          ? prev.machines.map((m) =>
+              m.id === hostId ? updatedHostMachine : m,
+            )
+          : [updatedHostMachine, ...prev.machines];
+
+        const nextWorkOrders = syncWorkOrdersForMachine(
+          updatedHostMachine,
+          prev.workOrders,
+        );
+
+        return {
+          ...prev,
+          machines: nextMachines,
+          workOrders: nextWorkOrders,
+        };
+      });
+    };
+
+    const pollBrowserDevice = async () => {
+      // Measure real browser main-thread scheduling jitter over ~120ms as a live load proxy
+      const start = performance.now();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (cancelled) return;
+      const elapsed = performance.now() - start;
+      const jitterMs = Math.max(0, elapsed - 120);
+
+      const nav = navigator as Navigator & {
+        deviceMemory?: number;
+        userAgentData?: { platform?: string };
+      };
+      const perfMem = (
+        performance as Performance & {
+          memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number };
+        }
+      ).memory;
+
+      const coreCount = nav.hardwareConcurrency || 4;
+      const platformLabel =
+        nav.userAgentData?.platform || nav.platform || 'Desktop Browser';
+      const memTotalGb = nav.deviceMemory ?? 8;
+      const heapPct = perfMem
+        ? (perfMem.usedJSHeapSize / perfMem.jsHeapSizeLimit) * 100
+        : 22;
+      const cpuLoadProxyPct = Math.max(4, Math.min(95, 8 + jitterMs * 2.5));
+
+      const vibrationRms = Number(
+        (1.45 + (cpuLoadProxyPct / 100) * 2.6).toFixed(2),
+      );
+      const temperatureC = Number(
+        (44 + (cpuLoadProxyPct / 100) * 28 + (heapPct / 100) * 6).toFixed(1),
+      );
+      const currentA = Number(
+        (19 + (cpuLoadProxyPct / 100) * 22 + (heapPct / 100) * 4).toFixed(1),
+      );
+
+      applyHostSnapshot({
+        timestamp: new Date().toTimeString().slice(0, 8),
+        isCloudHosted: true,
+        host: {
+          cpuModel: `${platformLabel} (${coreCount}-Core Device)`,
+          coreCount,
+          cpuUsagePct: Number(cpuLoadProxyPct.toFixed(1)),
+          memoryUsagePct: Number(heapPct.toFixed(1)),
+          usedMemGb: Number(((memTotalGb * heapPct) / 100).toFixed(1)),
+          totalMemGb: memTotalGb,
+          avgClockMhz: 2400,
+        },
+        telemetry: {
+          vibrationRms,
+          temperatureC,
+          currentA,
+          rpm: 2400,
+        },
+      });
+    };
+
     const pollHost = async () => {
+      if (!isLocalHostSession) {
+        await pollBrowserDevice();
+        return;
+      }
+
       try {
         const res = await fetch('/api/host-telemetry', { cache: 'no-store' });
         if (!res.ok || cancelled) return;
@@ -284,78 +428,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
         };
 
         if (cancelled) return;
-
-        setLaptopHostSnapshot({
-          ...data.host,
-          isCloudHosted: data.isCloudHosted,
-        });
-
-        setSimState((prev) => {
-          const isCloud = data.isCloudHosted || !isLocalHostSession;
-          const hostId = isCloud ? 'CLOUD-SRV' : 'HOST-PC';
-          const existing = prev.machines.find((m) => m.id === hostId);
-          const baseMachine: Machine = existing ?? {
-            id: hostId,
-            name: isCloud
-              ? `Cloud Server (${data.host.cpuModel})`
-              : data.host.cpuModel,
-            type: `${data.host.coreCount}-Core System Monitor`,
-            zone: isCloud ? 'Vercel Cloud Server' : 'This Laptop',
-            status: 'healthy',
-            healthScore: 100,
-            oee: {
-              availability: 96.5,
-              performance: 96.5,
-              quality: 99.3,
-              overall: 92.5,
-            },
-            rulHours: 1200,
-            hourlyDowntimeCostInr: 8000,
-            baseline: {
-              vibrationRms: 1.8,
-              temperatureC: 52.0,
-              currentA: 24.0,
-              rpm: Math.max(400, data.host.avgClockMhz),
-            },
-            telemetry: [],
-          };
-
-          const { scoredPoint, analysis, oee } = evaluateTelemetryPoint(
-            {
-              timestamp: data.timestamp,
-              ...data.telemetry,
-            },
-            baseMachine.telemetry,
-            baseMachine,
-          );
-
-          const updatedHostMachine: Machine = {
-            ...baseMachine,
-            telemetry: [...baseMachine.telemetry, scoredPoint].slice(-40),
-            status: analysis.status,
-            healthScore: analysis.healthScore,
-            rulHours: analysis.rulHours,
-            oee,
-            lastAnalysis: analysis,
-          };
-
-          const nextMachines = existing
-            ? prev.machines.map((m) =>
-                m.id === hostId ? updatedHostMachine : m,
-              )
-            : [updatedHostMachine, ...prev.machines];
-
-          const nextWorkOrders = syncWorkOrdersForMachine(
-            updatedHostMachine,
-            prev.workOrders,
-          );
-
-          return {
-            ...prev,
-            machines: nextMachines,
-            workOrders: nextWorkOrders,
-          };
-        });
+        applyHostSnapshot(data);
       } catch {
         // Ignore transient fetch interruptions while polling
       }
@@ -395,9 +468,8 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const toggleLaptopScan = useCallback(() => {
     setIsScanningLaptop((prev) => {
       const next = !prev;
-      const hostId = isLocalHostSession ? 'HOST-PC' : 'CLOUD-SRV';
       if (next) {
-        setSelectedMachineId(hostId);
+        setSelectedMachineId('HOST-PC');
         if (isLocalHostSession) {
           pushToast(
             'Live Laptop Scan Started',
@@ -406,16 +478,16 @@ export function FleetProvider({ children }: { children: ReactNode }) {
           );
         } else {
           pushToast(
-            'Scanning Vercel Cloud Server (Not Your Laptop)',
-            'Browsers block websites from reading your personal hardware. Use Upload CSV for your laptop log, or run locally.',
-            'warning',
+            'Browser Device Scan Started',
+            'Reading browser-visible cores & memory load (cloud sites hide exact CPU brand/°C — use Upload CSV for full logs)',
+            'info',
           );
         }
       } else {
         pushToast(
           isLocalHostSession
             ? 'Live Laptop Scan Paused'
-            : 'Cloud Server Scan Paused',
+            : 'Device Scan Paused',
           'Stopped reading host system metrics',
           'info',
         );
