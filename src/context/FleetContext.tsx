@@ -1,0 +1,828 @@
+'use client';
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import {
+  analyzeMachine,
+  clearFault,
+  evaluateTelemetryPoint,
+  generateNextTick,
+  injectFault,
+  syncWorkOrdersForFleet,
+  syncWorkOrdersForMachine,
+} from '@/lib/engine';
+import { formatInr } from '@/lib/formatters';
+import { MOCK_MACHINES, MOCK_SPARE_PARTS } from '@/lib/mockFleet';
+import type {
+  CsvAnalysisResult,
+  FaultType,
+  Machine,
+  SparePart,
+  WorkOrder,
+} from '@/types/industrial';
+
+export type NavTabId =
+  | 'floor-overview'
+  | 'live-telemetry'
+  | 'work-orders'
+  | 'spare-parts'
+  | 'ai-copilot';
+
+export type ToastTone = 'info' | 'warning' | 'critical' | 'success';
+
+export interface ToastMessage {
+  id: string;
+  title: string;
+  description: string;
+  tone: ToastTone;
+}
+
+interface FleetSimulationState {
+  machines: Machine[];
+  workOrders: WorkOrder[];
+  tickCount: number;
+}
+
+function createInitialSimulationState(): FleetSimulationState {
+  const hydratedMachines = MOCK_MACHINES.map((machine) => {
+    const evaluated = analyzeMachine(machine);
+    return {
+      ...machine,
+      status: evaluated.status,
+      healthScore: evaluated.healthScore,
+      rulHours: evaluated.rulHours,
+      oee: evaluated.oee,
+      lastAnalysis: evaluated.analysis,
+    };
+  });
+
+  const initialOrders = syncWorkOrdersForFleet(hydratedMachines, []);
+
+  return {
+    machines: hydratedMachines,
+    workOrders: initialOrders,
+    tickCount: 0,
+  };
+}
+
+export interface LaptopHostSnapshot {
+  cpuModel: string;
+  coreCount: number;
+  cpuUsagePct: number;
+  memoryUsagePct: number;
+  usedMemGb: number;
+  totalMemGb: number;
+  avgClockMhz: number;
+  isCloudHosted: boolean;
+}
+
+export interface NewMachineInput {
+  id: string;
+  name: string;
+  type: string;
+  zone: string;
+  hourlyDowntimeCostInr: number;
+  baseline: {
+    vibrationRms: number;
+    temperatureC: number;
+    currentA: number;
+    rpm: number;
+  };
+}
+
+interface FleetContextValue {
+  machines: Machine[];
+  workOrders: WorkOrder[];
+  spareParts: SparePart[];
+  verifiedSavingsInr: number;
+  partsSpendInr: number;
+  activeTab: NavTabId;
+  selectedMachineId: string;
+  selectedMachine: Machine;
+  isSimulating: boolean;
+  isScanningLaptop: boolean;
+  laptopHostSnapshot: LaptopHostSnapshot | null;
+  simulationSpeed: 1 | 2.5;
+  tickCount: number;
+  isCsvModalOpen: boolean;
+  isMobileNavOpen: boolean;
+  judgeDemoActive: boolean;
+  demoStepVisitedWorkOrders: boolean;
+  demoStepDiagnosed: boolean;
+  toasts: ToastMessage[];
+  setActiveTab: (tab: NavTabId) => void;
+  setSelectedMachineId: (machineId: string) => void;
+  setMobileNavOpen: (open: boolean) => void;
+  toggleSimulation: () => void;
+  toggleLaptopScan: () => void;
+  resetFleet: () => void;
+  setCsvModalOpen: (open: boolean) => void;
+  triggerFault: (machineId: string, faultType: FaultType) => void;
+  resetMachine: (machineId: string) => void;
+  addMachine: (input: NewMachineInput) => { ok: boolean; error?: string };
+  removeMachine: (machineId: string) => void;
+  applyCsvResult: (machineId: string, result: CsvAnalysisResult) => void;
+  dispatchWorkOrder: (workOrderId: string) => void;
+  resolveWorkOrder: (workOrderId: string) => void;
+  restockSparePart: (partId: string, qty?: number) => void;
+  inspectTelemetry: (machineId: string) => void;
+  openInCopilot: (machineId: string) => void;
+  launchJudgeDemo: () => void;
+  exitJudgeDemo: () => void;
+  markDemoDiagnosisRun: () => void;
+  dismissToast: (toastId: string) => void;
+}
+
+const FleetContext = createContext<FleetContextValue | null>(null);
+
+export function FleetProvider({ children }: { children: ReactNode }) {
+  const [simState, setSimState] = useState<FleetSimulationState>(
+    createInitialSimulationState,
+  );
+  const [spareParts, setSpareParts] = useState<SparePart[]>(
+    () => MOCK_SPARE_PARTS.map((p) => ({ ...p })),
+  );
+  const [verifiedSavingsInr, setVerifiedSavingsInr] = useState<number>(0);
+  const [partsSpendInr, setPartsSpendInr] = useState<number>(0);
+  const [activeTab, setActiveTabState] = useState<NavTabId>('floor-overview');
+  const [selectedMachineId, setSelectedMachineId] = useState<string>(
+    MOCK_MACHINES[0]?.id ?? 'CNC-01',
+  );
+  const [isSimulating, setIsSimulating] = useState<boolean>(false);
+  const [isScanningLaptop, setIsScanningLaptop] = useState<boolean>(false);
+  const [laptopHostSnapshot, setLaptopHostSnapshot] =
+    useState<LaptopHostSnapshot | null>(null);
+  const [simulationSpeed, setSimulationSpeed] = useState<1 | 2.5>(1);
+  const [isCsvModalOpen, setCsvModalOpen] = useState<boolean>(false);
+  const [isMobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+
+  const [judgeDemoActive, setJudgeDemoActive] = useState<boolean>(false);
+  const [demoStepVisitedWorkOrders, setDemoStepVisitedWorkOrders] =
+    useState<boolean>(false);
+  const [demoStepDiagnosed, setDemoStepDiagnosed] = useState<boolean>(false);
+
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const nextToastIdRef = useRef<number>(1);
+  const prevWorkOrdersRef = useRef<WorkOrder[]>(simState.workOrders);
+  const suppressNextOrderToastRef = useRef<boolean>(false);
+
+  const dismissToast = useCallback((toastId: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== toastId));
+  }, []);
+
+  const pushToast = useCallback(
+    (title: string, description: string, tone: ToastTone) => {
+      const id = `toast-${nextToastIdRef.current}`;
+      nextToastIdRef.current += 1;
+
+      setToasts((prev) => [...prev.slice(-3), { id, title, description, tone }]);
+
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 4500);
+    },
+    [],
+  );
+
+  // Detect new or escalated work orders across ticks, fault injections, and CSV uploads
+  useEffect(() => {
+    if (suppressNextOrderToastRef.current) {
+      suppressNextOrderToastRef.current = false;
+      prevWorkOrdersRef.current = simState.workOrders;
+      return;
+    }
+
+    const prevMap = new Map(
+      prevWorkOrdersRef.current.map((wo) => [wo.id, wo]),
+    );
+
+    for (const order of simState.workOrders) {
+      const previous = prevMap.get(order.id);
+      if (!previous) {
+        pushToast(
+          `${order.id} Auto-Generated (${order.severity.toUpperCase()})`,
+          `${order.machineId} routed to ${order.assignedTeam} • SLA ${order.slaHours}h`,
+          order.severity === 'critical' ? 'critical' : 'warning',
+        );
+      } else if (
+        previous.severity === 'watch' &&
+        order.severity === 'critical'
+      ) {
+        pushToast(
+          `${order.id} Escalated to CRITICAL`,
+          `${order.machineId} crossed 3.5σ threshold • SLA tightened to 2h`,
+          'critical',
+        );
+      }
+    }
+
+    prevWorkOrdersRef.current = simState.workOrders;
+  }, [simState.workOrders, pushToast]);
+
+  useEffect(() => {
+    if (!isSimulating) {
+      return undefined;
+    }
+
+    const intervalMs = simulationSpeed === 2.5 ? 400 : 1000;
+    const intervalId = window.setInterval(() => {
+      setSimState((prev) => {
+        const nextMachines = prev.machines.map((m) =>
+          isScanningLaptop && m.id === 'HOST-PC' ? m : generateNextTick(m),
+        );
+        const nextWorkOrders = syncWorkOrdersForFleet(
+          nextMachines,
+          prev.workOrders,
+        );
+        return {
+          machines: nextMachines,
+          workOrders: nextWorkOrders,
+          tickCount: prev.tickCount + 1,
+        };
+      });
+    }, intervalMs);
+
+    return () => window.clearInterval(intervalId);
+  }, [isSimulating, simulationSpeed, isScanningLaptop]);
+
+  useEffect(() => {
+    if (!isScanningLaptop) {
+      return undefined;
+    }
+
+    let cancelled = false;
+
+    const pollHost = async () => {
+      try {
+        const res = await fetch('/api/host-telemetry', { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+
+        const data = (await res.json()) as {
+          timestamp: string;
+          isCloudHosted: boolean;
+          host: Omit<LaptopHostSnapshot, 'isCloudHosted'>;
+          telemetry: {
+            vibrationRms: number;
+            temperatureC: number;
+            currentA: number;
+            rpm: number;
+          };
+        };
+
+        if (cancelled) return;
+
+        setLaptopHostSnapshot({
+          ...data.host,
+          isCloudHosted: data.isCloudHosted,
+        });
+
+        setSimState((prev) => {
+          const existing = prev.machines.find((m) => m.id === 'HOST-PC');
+          const baseMachine: Machine = existing ?? {
+            id: 'HOST-PC',
+            name: data.host.cpuModel,
+            type: `${data.host.coreCount}-Core System Monitor`,
+            zone: data.isCloudHosted ? 'Host Server' : 'This Laptop',
+            status: 'healthy',
+            healthScore: 100,
+            oee: {
+              availability: 96.5,
+              performance: 96.5,
+              quality: 99.3,
+              overall: 92.5,
+            },
+            rulHours: 1200,
+            hourlyDowntimeCostInr: 8000,
+            baseline: {
+              vibrationRms: 1.8,
+              temperatureC: 52.0,
+              currentA: 24.0,
+              rpm: Math.max(400, data.host.avgClockMhz),
+            },
+            telemetry: [],
+          };
+
+          const { scoredPoint, analysis, oee } = evaluateTelemetryPoint(
+            {
+              timestamp: data.timestamp,
+              ...data.telemetry,
+            },
+            baseMachine.telemetry,
+            baseMachine,
+          );
+
+          const updatedHostMachine: Machine = {
+            ...baseMachine,
+            telemetry: [...baseMachine.telemetry, scoredPoint].slice(-40),
+            status: analysis.status,
+            healthScore: analysis.healthScore,
+            rulHours: analysis.rulHours,
+            oee,
+            lastAnalysis: analysis,
+          };
+
+          const nextMachines = existing
+            ? prev.machines.map((m) =>
+                m.id === 'HOST-PC' ? updatedHostMachine : m,
+              )
+            : [updatedHostMachine, ...prev.machines];
+
+          const nextWorkOrders = syncWorkOrdersForMachine(
+            updatedHostMachine,
+            prev.workOrders,
+          );
+
+          return {
+            ...prev,
+            machines: nextMachines,
+            workOrders: nextWorkOrders,
+          };
+        });
+      } catch {
+        // Ignore transient fetch interruptions while polling
+      }
+    };
+
+    void pollHost();
+    const id = window.setInterval(() => {
+      void pollHost();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [isScanningLaptop]);
+
+  const setActiveTab = useCallback(
+    (tab: NavTabId) => {
+      setActiveTabState(tab);
+      setMobileNavOpen(false);
+      if (tab === 'work-orders') {
+        setDemoStepVisitedWorkOrders(true);
+      }
+    },
+    [],
+  );
+
+  const toggleSimulation = useCallback(() => {
+    setIsSimulating((prev) => {
+      if (prev) {
+        setSimulationSpeed(1);
+      }
+      return !prev;
+    });
+  }, []);
+
+  const toggleLaptopScan = useCallback(() => {
+    setIsScanningLaptop((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedMachineId('HOST-PC');
+        pushToast(
+          'Live Laptop Scan Started',
+          'Reading real-time CPU, RAM & clock telemetry every 2s (read-only)',
+          'info',
+        );
+      } else {
+        pushToast(
+          'Live Laptop Scan Paused',
+          'Stopped reading local host system metrics',
+          'info',
+        );
+      }
+      return next;
+    });
+  }, [pushToast]);
+
+  const triggerFault = useCallback(
+    (machineId: string, faultType: FaultType) => {
+      setSimState((prev) => {
+        let updatedMachine: Machine | null = null;
+        const nextMachines = prev.machines.map((m) => {
+          if (m.id !== machineId) return m;
+          updatedMachine = injectFault(m, faultType);
+          return updatedMachine;
+        });
+
+        const nextWorkOrders = updatedMachine
+          ? syncWorkOrdersForMachine(updatedMachine, prev.workOrders)
+          : prev.workOrders;
+
+        return {
+          ...prev,
+          machines: nextMachines,
+          workOrders: nextWorkOrders,
+        };
+      });
+    },
+    [],
+  );
+
+  const resetMachine = useCallback((machineId: string) => {
+    setSimState((prev) => ({
+      ...prev,
+      machines: prev.machines.map((m) =>
+        m.id === machineId ? clearFault(m) : m,
+      ),
+    }));
+  }, []);
+
+  const addMachine = useCallback(
+    (input: NewMachineInput): { ok: boolean; error?: string } => {
+      const normalizedId = input.id.trim().toUpperCase();
+      const name = input.name.trim();
+      const type = input.type.trim() || 'Industrial Equipment';
+      const zone = input.zone.trim() || 'Zone A';
+
+      if (!normalizedId) {
+        return { ok: false, error: 'Machine ID is required.' };
+      }
+      if (!name) {
+        return { ok: false, error: 'Machine Name is required.' };
+      }
+      if (simState.machines.some((m) => m.id.toUpperCase() === normalizedId)) {
+        return {
+          ok: false,
+          error: `Machine ID "${normalizedId}" already exists on the floor.`,
+        };
+      }
+
+      const draftMachine: Machine = {
+        id: normalizedId,
+        name,
+        type,
+        zone,
+        status: 'healthy',
+        healthScore: 100,
+        oee: {
+          availability: 96.5,
+          performance: 96.5,
+          quality: 99.3,
+          overall: 92.5,
+        },
+        rulHours: 1200,
+        hourlyDowntimeCostInr: Math.max(500, Math.round(input.hourlyDowntimeCostInr)),
+        baseline: {
+          vibrationRms: Number(input.baseline.vibrationRms.toFixed(2)),
+          temperatureC: Number(input.baseline.temperatureC.toFixed(1)),
+          currentA: Number(input.baseline.currentA.toFixed(1)),
+          rpm: Math.round(input.baseline.rpm),
+        },
+        telemetry: [
+          {
+            timestamp: 'Baseline',
+            vibrationRms: Number(input.baseline.vibrationRms.toFixed(2)),
+            temperatureC: Number(input.baseline.temperatureC.toFixed(1)),
+            currentA: Number(input.baseline.currentA.toFixed(1)),
+            rpm: Math.round(input.baseline.rpm),
+            zScore: 0,
+          },
+        ],
+      };
+
+      const evaluated = analyzeMachine(draftMachine);
+      const hydratedMachine: Machine = {
+        ...draftMachine,
+        status: evaluated.status,
+        healthScore: evaluated.healthScore,
+        rulHours: evaluated.rulHours,
+        oee: evaluated.oee,
+        lastAnalysis: evaluated.analysis,
+      };
+
+      setSimState((prev) => ({
+        ...prev,
+        machines: [...prev.machines, hydratedMachine],
+      }));
+      setSelectedMachineId(hydratedMachine.id);
+
+      pushToast(
+        `Added ${hydratedMachine.id}`,
+        `${hydratedMachine.name} (${hydratedMachine.zone}) is now live on the floor`,
+        'success',
+      );
+
+      return { ok: true };
+    },
+    [simState.machines, pushToast],
+  );
+
+  const removeMachine = useCallback(
+    (machineId: string) => {
+      if (simState.machines.length <= 1) {
+        pushToast(
+          'Cannot Remove Last Machine',
+          'At least one machine must remain on the shop floor.',
+          'warning',
+        );
+        return;
+      }
+
+      const target = simState.machines.find((m) => m.id === machineId);
+      if (!target) return;
+
+      if (machineId === 'HOST-PC') {
+        setIsScanningLaptop(false);
+        setLaptopHostSnapshot(null);
+      }
+
+      const nextMachines = simState.machines.filter((m) => m.id !== machineId);
+      if (selectedMachineId === machineId && nextMachines[0]) {
+        setSelectedMachineId(nextMachines[0].id);
+      }
+
+      setSimState((prev) => ({
+        ...prev,
+        machines: prev.machines.filter((m) => m.id !== machineId),
+        workOrders: prev.workOrders.filter(
+          (wo) => !(wo.machineId === machineId && wo.status !== 'resolved'),
+        ),
+      }));
+
+      pushToast(
+        `Removed ${target.id}`,
+        `${target.name} removed from the floor`,
+        'info',
+      );
+    },
+    [simState.machines, selectedMachineId, pushToast],
+  );
+
+  const applyCsvResult = useCallback(
+    (machineId: string, result: CsvAnalysisResult) => {
+      if (!result.ok || !result.analysis || !result.oee) return;
+
+      setSimState((prev) => {
+        let updatedMachine: Machine | null = null;
+        const nextMachines = prev.machines.map((m) => {
+          if (m.id !== machineId) return m;
+          updatedMachine = {
+            ...m,
+            telemetry: result.points.slice(-40),
+            status: result.analysis!.status,
+            healthScore: result.analysis!.healthScore,
+            rulHours: result.analysis!.rulHours,
+            oee: result.oee!,
+            activeFault: undefined,
+            lastAnalysis: result.analysis,
+          };
+          return updatedMachine;
+        });
+
+        const nextWorkOrders = updatedMachine
+          ? syncWorkOrdersForMachine(updatedMachine, prev.workOrders)
+          : prev.workOrders;
+
+        return {
+          ...prev,
+          machines: nextMachines,
+          workOrders: nextWorkOrders,
+        };
+      });
+      setSelectedMachineId(machineId);
+      pushToast(
+        `CSV Telemetry Applied to ${machineId}`,
+        `${result.rowCount} rows scored • Peak z=${result.peakZScore.toFixed(2)}σ`,
+        result.analysis.status === 'critical' ? 'critical' : 'info',
+      );
+    },
+    [pushToast],
+  );
+
+  const dispatchWorkOrder = useCallback(
+    (workOrderId: string) => {
+      const targetOrder = simState.workOrders.find(
+        (order) => order.id === workOrderId && order.status === 'open',
+      );
+      if (!targetOrder) return;
+
+      const matchingPart = spareParts.find(
+        (part) => part.name === targetOrder.requiredPart,
+      );
+
+      let reservedText = 'No storeroom stock deducted';
+      if (matchingPart && matchingPart.stockQty > 0) {
+        setSpareParts((prevParts) =>
+          prevParts.map((part) =>
+            part.id === matchingPart.id
+              ? { ...part, stockQty: Math.max(0, part.stockQty - 1) }
+              : part,
+          ),
+        );
+        setPartsSpendInr((prevSpend) => prevSpend + matchingPart.unitCostInr);
+        reservedText = `Reserved 1× ${matchingPart.name} (${formatInr(matchingPart.unitCostInr)})`;
+      }
+
+      setSimState((prev) => ({
+        ...prev,
+        workOrders: prev.workOrders.map((order) =>
+          order.id === workOrderId
+            ? { ...order, status: 'in_progress' }
+            : order,
+        ),
+      }));
+
+      pushToast(
+        `${targetOrder.id} Dispatched (${targetOrder.machineId})`,
+        reservedText,
+        'info',
+      );
+    },
+    [simState.workOrders, spareParts, pushToast],
+  );
+
+  const resolveWorkOrder = useCallback(
+    (workOrderId: string) => {
+      const targetOrder = simState.workOrders.find(
+        (order) => order.id === workOrderId && order.status !== 'resolved',
+      );
+      if (!targetOrder) return;
+
+      setVerifiedSavingsInr(
+        (prev) => prev + targetOrder.estimatedLossPreventedInr,
+      );
+
+      setSimState((prev) => ({
+        ...prev,
+        workOrders: prev.workOrders.map((order) =>
+          order.id === workOrderId ? { ...order, status: 'resolved' } : order,
+        ),
+        machines: prev.machines.map((m) =>
+          m.id === targetOrder.machineId ? clearFault(m) : m,
+        ),
+      }));
+
+      pushToast(
+        `${targetOrder.machineId} Serviced & Restored`,
+        `${targetOrder.id} resolved • ${formatInr(targetOrder.estimatedLossPreventedInr)} downtime prevented`,
+        'success',
+      );
+    },
+    [simState.workOrders, pushToast],
+  );
+
+  const restockSparePart = useCallback(
+    (partId: string, qty = 5) => {
+      const targetPart = spareParts.find((p) => p.id === partId);
+      setSpareParts((prev) =>
+        prev.map((part) =>
+          part.id === partId ? { ...part, stockQty: part.stockQty + qty } : part,
+        ),
+      );
+      if (targetPart) {
+        pushToast(
+          `Restocked ${targetPart.sku}`,
+          `+${qty} units added to ${targetPart.name}`,
+          'success',
+        );
+      }
+    },
+    [spareParts, pushToast],
+  );
+
+  const resetFleet = useCallback(() => {
+    suppressNextOrderToastRef.current = true;
+    setIsSimulating(false);
+    setIsScanningLaptop(false);
+    setLaptopHostSnapshot(null);
+    setSimulationSpeed(1);
+    setJudgeDemoActive(false);
+    setDemoStepVisitedWorkOrders(false);
+    setDemoStepDiagnosed(false);
+    setSimState(createInitialSimulationState());
+    setSpareParts(MOCK_SPARE_PARTS.map((p) => ({ ...p })));
+    setVerifiedSavingsInr(0);
+    setPartsSpendInr(0);
+  }, []);
+
+  const launchJudgeDemo = useCallback(() => {
+    const baseState = createInitialSimulationState();
+    let faultedCnc: Machine | null = null;
+    const demoMachines = baseState.machines.map((m) => {
+      if (m.id !== 'CNC-01') return m;
+      faultedCnc = injectFault(m, 'bearing_wear', 1.25);
+      return faultedCnc;
+    });
+    const demoOrders = faultedCnc
+      ? syncWorkOrdersForMachine(faultedCnc, baseState.workOrders)
+      : baseState.workOrders;
+
+    suppressNextOrderToastRef.current = true;
+    setSimState({
+      machines: demoMachines,
+      workOrders: demoOrders,
+      tickCount: 0,
+    });
+    setSpareParts(MOCK_SPARE_PARTS.map((p) => ({ ...p })));
+    setVerifiedSavingsInr(0);
+    setPartsSpendInr(0);
+    setSelectedMachineId('CNC-01');
+    setActiveTabState('live-telemetry');
+    setMobileNavOpen(false);
+    setSimulationSpeed(2.5);
+    setIsSimulating(true);
+    setJudgeDemoActive(true);
+    setDemoStepVisitedWorkOrders(false);
+    setDemoStepDiagnosed(false);
+
+    pushToast(
+      'Judge Demo Active (2.5x Speed)',
+      'Bearing Wear injected on CNC-01 — watch Z-Score cross 2.0σ → 3.5σ',
+      'info',
+    );
+  }, [pushToast]);
+
+  const exitJudgeDemo = useCallback(() => {
+    setJudgeDemoActive(false);
+    setSimulationSpeed(1);
+  }, []);
+
+  const markDemoDiagnosisRun = useCallback(() => {
+    setDemoStepDiagnosed(true);
+  }, []);
+
+  const inspectTelemetry = useCallback(
+    (machineId: string) => {
+      setSelectedMachineId(machineId);
+      setActiveTab('live-telemetry');
+    },
+    [setActiveTab],
+  );
+
+  const openInCopilot = useCallback(
+    (machineId: string) => {
+      setSelectedMachineId(machineId);
+      setActiveTab('ai-copilot');
+    },
+    [setActiveTab],
+  );
+
+  const selectedMachine =
+    simState.machines.find((m) => m.id === selectedMachineId) ??
+    simState.machines[0];
+
+  return (
+    <FleetContext.Provider
+      value={{
+        machines: simState.machines,
+        workOrders: simState.workOrders,
+        spareParts,
+        verifiedSavingsInr,
+        partsSpendInr,
+        activeTab,
+        selectedMachineId: selectedMachine.id,
+        selectedMachine,
+        isSimulating,
+        isScanningLaptop,
+        laptopHostSnapshot,
+        simulationSpeed,
+        tickCount: simState.tickCount,
+        isCsvModalOpen,
+        isMobileNavOpen,
+        judgeDemoActive,
+        demoStepVisitedWorkOrders,
+        demoStepDiagnosed,
+        toasts,
+        setActiveTab,
+        setSelectedMachineId,
+        setMobileNavOpen,
+        toggleSimulation,
+        toggleLaptopScan,
+        resetFleet,
+        setCsvModalOpen,
+        triggerFault,
+        resetMachine,
+        addMachine,
+        removeMachine,
+        applyCsvResult,
+        dispatchWorkOrder,
+        resolveWorkOrder,
+        restockSparePart,
+        inspectTelemetry,
+        openInCopilot,
+        launchJudgeDemo,
+        exitJudgeDemo,
+        markDemoDiagnosisRun,
+        dismissToast,
+      }}
+    >
+      {children}
+    </FleetContext.Provider>
+  );
+}
+
+export function useFleet(): FleetContextValue {
+  const ctx = useContext(FleetContext);
+  if (!ctx) {
+    throw new Error('useFleet must be used inside a FleetProvider');
+  }
+  return ctx;
+}
