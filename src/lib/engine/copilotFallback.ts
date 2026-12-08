@@ -704,29 +704,26 @@ export function generateFallbackChatReply(
   }
 
   // 8. Plain-English concept explanations (OEE, Z-score, RUL, LOTO)
-  if (/\b(what is|explain|meaning of|define)\b/.test(q) || /\b(oee|z-score|z score|rul|loto)\b/.test(q)) {
-    if (q.includes('oee')) {
+  if (
+    /\b(what is|explain|meaning of|define)\b/.test(q) &&
+    /\b(oee|z-score|z score|sigma|rul|loto)\b/.test(q)
+  ) {
+    if (/\boee\b/.test(q)) {
       return `OEE (Overall Equipment Effectiveness) is like a machine's report card out of 100%, combining Availability (uptime), Performance (speed), and Quality (defect-free output). Right now ${target.id}'s OEE is ${target.oee.overall.toFixed(1)}% (Availability ${target.oee.availability}%, Performance ${target.oee.performance}%, Quality ${target.oee.quality}%).`;
     }
-    if (q.includes('z-score') || q.includes('z score') || q.includes('sigma')) {
+    if (/\b(z-score|z score|sigma)\b/.test(q)) {
       return `Think of Z-score as a "weirdness meter": it measures how far today's reading is from normal. Under 2.0σ is Healthy, 2.0–3.4σ means Needs Check, and 3.5σ+ is Critical. ${target.id} is currently at z=${z.toFixed(2)}σ.`;
     }
-    if (q.includes('rul')) {
+    if (/\brul\b/.test(q)) {
       return `RUL stands for Remaining Useful Life — an estimate of how many operating hours an asset has left before a likely issue if nothing is changed. ${target.id} currently shows ~${target.rulHours} hrs of RUL.`;
     }
-    if (q.includes('loto')) {
+    if (/\bloto\b/.test(q)) {
       return `LOTO means Lockout/Tagout: before any technician opens a factory machine guard or touches wiring, they shut off the main 415V breaker, bleed stored hydraulic/air pressure, and attach a personal padlock + tag so nobody can accidentally turn it on.`;
     }
   }
 
   // 9. Batch safety question
-  if (
-    q.includes('batch') ||
-    q.includes('2-hour') ||
-    q.includes('2 hour') ||
-    q.includes('safe') ||
-    q.includes('finish')
-  ) {
+  if (/\b(batch|2-hour|2 hour|safe to run|finish)\b/.test(q)) {
     if (target.status === 'critical') {
       return `NO — Do NOT run a 2-hour batch on ${target.id} (${target.name}). It is currently CRITICAL (z=${z.toFixed(2)}σ, Health ${target.healthScore}%, Est. RUL ${target.rulHours} hrs). Continuing exposes the plant to ${formatInrPlain(target.hourlyDowntimeCostInr)}/hr unplanned downtime. Pause and inspect immediately.`;
     }
@@ -738,15 +735,8 @@ export function generateFallbackChatReply(
 
   // 10. Highest ₹ downtime risk / ROI / money saved
   if (
-    q.includes('highest') ||
-    q.includes('risk') ||
-    q.includes('downtime') ||
-    q.includes('₹') ||
-    q.includes('inr') ||
-    q.includes('money') ||
-    q.includes('saved') ||
-    q.includes('cost') ||
-    q.includes('roi')
+    /\b(highest|risk|downtime|inr|money|saved|cost|roi)\b/.test(q) ||
+    q.includes('₹')
   ) {
     const sortedByRisk = [...allMachines].sort((a, b) => {
       const riskA =
@@ -783,14 +773,9 @@ export function generateFallbackChatReply(
 
   // 11. Spare parts & shift actions priority
   if (
-    q.includes('part') ||
-    q.includes('spare') ||
-    q.includes('stock') ||
-    q.includes('priorit') ||
-    q.includes('shift') ||
-    q.includes('work order') ||
-    q.includes('fix first') ||
-    q.includes('what should i')
+    /\b(part|parts|spare|stock|priorit\w*|shift|work order|fix first|what should i)\b/.test(
+      q,
+    )
   ) {
     const sortedOrders = [...activeOrders].sort(
       (a, b) => a.slaHours - b.slaHours,
@@ -821,38 +806,36 @@ export function generateFallbackChatReply(
     return `${orderText} ${partsText}`;
   }
 
-  // 12. Floor-wide status overview
+  // 12. Specific sensor channel questions (including "normal temperature", etc.)
+  if (/\b(vibration|vib|shake|bearing)\b/.test(q)) {
+    return `${target.id} vibration/load index is ${latest.vibrationRms.toFixed(2)} (normal baseline: ${target.baseline.vibrationRms.toFixed(2)}, ${pctDelta(latest.vibrationRms, target.baseline.vibrationRms)}). ${latest.vibrationRms > target.baseline.vibrationRms * 1.25 ? 'That is elevated — worth inspecting right away.' : 'That looks steady and within normal limits.'}`;
+  }
+  if (/\b(temp|temperature|heat|hot|warm|cool|overheat|degree)\b/.test(q)) {
+    if (isTargetMobile) {
+      return `For an Android/iOS phone, normal skin/battery temperature is ~30–38 °C during regular use and up to ~40–43 °C during gaming or fast charging (above ~45 °C feels hot and triggers throttling). On ${target.name}, our browser thermal load index is ${latest.temperatureC.toFixed(1)} °C (baseline ~${target.baseline.temperatureC.toFixed(1)} °C, ${target.healthScore}% health).`;
+    }
+    if (isTargetPc) {
+      return `For a laptop, normal CPU temperature is ~40–60 °C at idle/browsing and ~65–85 °C under heavy load (above 90 °C risks thermal throttling). On ${target.name}, our thermal load index is ${latest.temperatureC.toFixed(1)} °C vs ${target.baseline.temperatureC.toFixed(1)} °C baseline (${target.healthScore}% health).`;
+    }
+    return `${target.id} normal baseline temperature is ${target.baseline.temperatureC.toFixed(1)} °C, and it is currently at ${latest.temperatureC.toFixed(1)} °C (${pctDelta(latest.temperatureC, target.baseline.temperatureC)}). ${latest.temperatureC > target.baseline.temperatureC * 1.15 ? 'It is running warm — check cooling airflow/coolant.' : 'Temperature is right in the safe zone.'}`;
+  }
+  if (/\b(current|amps|amp|power|electric|voltage|surge)\b/.test(q)) {
+    return `${target.id} power/current index is ${latest.currentA.toFixed(1)} A (normal baseline: ${target.baseline.currentA.toFixed(1)} A, ${pctDelta(latest.currentA, target.baseline.currentA)}). ${latest.currentA > target.baseline.currentA * 1.15 ? 'Draw is elevated — check load or supply balance.' : 'Power draw looks normal.'}`;
+  }
+  if (/\b(rpm|speed|fast|clock)\b/.test(q)) {
+    return `${target.id} speed/clock is ${Math.round(latest.rpm)} (normal baseline: ${target.baseline.rpm}, ${pctDelta(latest.rpm, target.baseline.rpm)}).`;
+  }
+
+  // 13. Floor-wide status overview
   if (
-    q.includes('all machine') ||
-    q.includes('floor') ||
-    q.includes('factory') ||
-    q.includes('fleet') ||
-    q.includes('summary') ||
-    q.includes('status') ||
-    q.includes('overview') ||
-    q.includes('health')
+    /\b(all machines|floor|factory|fleet|summary|status|overview|health)\b/.test(
+      q,
+    )
   ) {
     const list = allMachines
       .map((m) => `${m.id} (${m.status === 'watch' ? 'Needs Check' : m.status}, ${m.healthScore}%)`)
       .join(', ');
     return `Here's the live floor snapshot (${healthyCount}/${allMachines.length} healthy, ${activeOrders.length} active alert(s)): ${list}. Want me to inspect any specific one?`;
-  }
-
-  // 13. Specific sensor channel questions
-  if (/\b(vibration|vib|shake|bearing)\b/.test(q)) {
-    return `${target.id} vibration/load index is ${latest.vibrationRms.toFixed(2)} (baseline: ${target.baseline.vibrationRms.toFixed(2)}, ${pctDelta(latest.vibrationRms, target.baseline.vibrationRms)}). ${latest.vibrationRms > target.baseline.vibrationRms * 1.25 ? 'That is elevated — worth inspecting right away.' : 'That looks steady and within normal limits.'}`;
-  }
-  if (/\b(temp|temperature|heat|hot|warm|cool|overheat)\b/.test(q)) {
-    if (isTargetMobile) {
-      return `${target.name} thermal load index is ${latest.temperatureC.toFixed(1)} °C (${target.healthScore}% health). If the back feels physically warm, unplug fast charging briefly, remove thick cases, and close heavy camera/game apps.`;
-    }
-    return `${target.id} temperature is ${latest.temperatureC.toFixed(1)} °C (baseline: ${target.baseline.temperatureC.toFixed(1)} °C, ${pctDelta(latest.temperatureC, target.baseline.temperatureC)}). ${latest.temperatureC > target.baseline.temperatureC * 1.15 ? 'It is running warm — check cooling airflow/coolant.' : 'Temperature is right in the safe zone.'}`;
-  }
-  if (/\b(current|amps|amp|power|electric|voltage|surge)\b/.test(q)) {
-    return `${target.id} power/current index is ${latest.currentA.toFixed(1)} A (baseline: ${target.baseline.currentA.toFixed(1)} A, ${pctDelta(latest.currentA, target.baseline.currentA)}). ${latest.currentA > target.baseline.currentA * 1.15 ? 'Draw is elevated — check load or supply balance.' : 'Power draw looks normal.'}`;
-  }
-  if (/\b(rpm|speed|fast|clock)\b/.test(q)) {
-    return `${target.id} speed/clock is ${Math.round(latest.rpm)} (baseline: ${target.baseline.rpm}, ${pctDelta(latest.rpm, target.baseline.rpm)}).`;
   }
 
   // 14. Explicit machine check or natural follow-up ("tell me more", "why", etc.)
