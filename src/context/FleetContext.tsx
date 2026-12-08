@@ -487,8 +487,17 @@ export function FleetProvider({ children }: { children: ReactNode }) {
       ).memory;
 
       const coreCount = nav.hardwareConcurrency || 4;
-      const platformLabel =
-        nav.userAgentData?.platform || nav.platform || 'Desktop Browser';
+      const ua = navigator.userAgent || '';
+      const rawPlatform = nav.userAgentData?.platform || nav.platform || '';
+      const platformLabel = /android/i.test(ua)
+        ? 'Android'
+        : /iphone|ipad|ipod/i.test(ua)
+          ? 'iPhone / iPad'
+          : /win/i.test(rawPlatform) || /windows/i.test(ua)
+            ? 'Windows'
+            : /mac/i.test(rawPlatform) || /macintosh/i.test(ua)
+              ? 'macOS'
+              : rawPlatform || 'Desktop Browser';
       const memTotalGb = nav.deviceMemory ?? 8;
       const heapPct = perfMem
         ? (perfMem.usedJSHeapSize / perfMem.jsHeapSizeLimit) * 100

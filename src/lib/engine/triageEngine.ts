@@ -27,6 +27,14 @@ export function mapFaultToRouting(machine: Machine): FaultRouting {
   const trigger = machine.lastAnalysis?.primaryTrigger ?? 'none';
   const slaHours = machine.status === 'critical' ? 2 : 12;
 
+  if (/android|iphone|ipad|ipod|mobile|tablet/i.test(`${machine.name} ${machine.type} ${machine.zone}`)) {
+    return {
+      assignedTeam: 'Mobile & Edge Device Support',
+      requiredPart: 'Battery & Thermal Check',
+      slaHours,
+    };
+  }
+
   if (
     machine.id === 'HOST-PC' ||
     /laptop|browser|system monitor|desktop/i.test(

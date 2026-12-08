@@ -156,7 +156,7 @@ function buildDiagnosePrompt(
     '{"rootCauseTitle": string, "confidencePercent": number, "technicalAnalysis": string, "safetyLockoutWarning": string, "repairChecklist": [{"step": number, "action": string, "estimatedMins": number, "safetyCritical": boolean}], "shiftReschedulingAdvice": string, "requiredPart": string}',
     'Requirements:',
     '- Provide exactly 5 actionable repairChecklist steps referencing real safety precautions and the machine metrics.',
-    '- If the machine is a personal laptop/computer (e.g. HOST-PC or System Monitor), provide IT/laptop troubleshooting (CPU processes, RAM, airflow, fan cleaning)—NEVER industrial 415V 3-phase or hydraulic press steps.',
+    '- Adapt strictly to the device type: if it is a mobile phone/tablet (Android/iPhone), give mobile diagnostics (background apps, fast-charging heat, screen brightness, Device Care)—NEVER laptop fans/Task Manager or industrial 415V steps. If it is a laptop/desktop, give PC troubleshooting (Task Manager, airflow vents, cooling).',
     '- Keep technicalAnalysis concise (2-3 sentences citing actual sensor values vs baseline).',
     `Machine Context: ${JSON.stringify({
       id: machine.id,

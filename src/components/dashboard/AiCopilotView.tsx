@@ -502,7 +502,12 @@ export function AiCopilotView() {
                 <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
                 <div>
                   <p className="font-mono text-xs font-bold uppercase tracking-wider text-rose-800">
-                    LOTO Safety Lockout Warning
+                    {selectedMachine.id === 'HOST-PC' ||
+                    /android|iphone|ipad|mobile|laptop|browser|system monitor/i.test(
+                      `${selectedMachine.name} ${selectedMachine.type} ${selectedMachine.zone}`,
+                    )
+                      ? 'Device Safety & Care Notice'
+                      : 'LOTO Safety Lockout Warning'}
                   </p>
                   <p className="mt-1 text-xs leading-relaxed text-rose-900">
                     {currentReport.safetyLockoutWarning}

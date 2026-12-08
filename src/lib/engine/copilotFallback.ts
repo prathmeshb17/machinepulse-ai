@@ -58,11 +58,129 @@ export function generateFallbackDiagnosis(
 
   const generatedAt = new Date().toTimeString().slice(0, 8);
 
+  const isMobileDevice = /android|iphone|ipad|ipod|mobile|tablet/i.test(
+    `${machine.name} ${machine.type} ${machine.zone}`,
+  );
+
   const isComputeHost =
-    machine.id === 'HOST-PC' ||
-    /laptop|browser|system monitor|desktop/i.test(
-      `${machine.type} ${machine.zone}`,
-    );
+    !isMobileDevice &&
+    (machine.id === 'HOST-PC' ||
+      /laptop|browser|system monitor|desktop|windows|mac|linux/i.test(
+        `${machine.name} ${machine.type} ${machine.zone}`,
+      ));
+
+  if (isMobileDevice) {
+    if (machine.status === 'healthy') {
+      const healthyMobileSteps: SopStep[] = [
+        {
+          step: 1,
+          action:
+            'Confirm screen brightness and location/camera apps are not running unnecessarily in the background.',
+          estimatedMins: 1,
+          safetyCritical: false,
+        },
+        {
+          step: 2,
+          action:
+            'Check phone Settings → Battery / Device Care to verify background usage stays low.',
+          estimatedMins: 2,
+          safetyCritical: false,
+        },
+        {
+          step: 3,
+          action:
+            'Close unused heavy browser tabs or games to keep RAM pressure low.',
+          estimatedMins: 2,
+          safetyCritical: false,
+        },
+        {
+          step: 4,
+          action:
+            'Keep the device out of direct sunlight or thick covers while fast-charging.',
+          estimatedMins: 1,
+          safetyCritical: false,
+        },
+        {
+          step: 5,
+          action:
+            'Confirm the phone stays cool, responsive, and within normal thermal/load limits.',
+          estimatedMins: 1,
+          safetyCritical: false,
+        },
+      ];
+
+      return {
+        machineId: machine.id,
+        generatedAt,
+        rootCauseTitle: 'Mobile Device Health — Operating Normally',
+        confidencePercent: 96,
+        technicalAnalysis: `${machine.name} is running smoothly at ${machine.healthScore}% Health (load index ${latest.vibrationRms.toFixed(2)}, thermal index ${latest.temperatureC.toFixed(1)} °C, power index ${latest.currentA.toFixed(1)} A, z=${zScore.toFixed(2)}σ).`,
+        safetyLockoutWarning:
+          'MOBILE DEVICE CARE: Avoid leaving the phone in direct sunlight or under pillows/blankets while charging.',
+        repairChecklist: healthyMobileSteps,
+        shiftReschedulingAdvice:
+          'No action needed — your mobile device has plenty of headroom for normal use and live monitoring.',
+        estimatedRepairTimeMins: sumStepMinutes(healthyMobileSteps),
+        requiredPart: 'No hardware part needed',
+        engineSource: 'edge-fallback',
+      };
+    }
+
+    const mobileAlertSteps: SopStep[] = [
+      {
+        step: 1,
+        action:
+          'Swipe away heavy background apps (games, video editors, camera) and extra browser tabs.',
+        estimatedMins: 2,
+        safetyCritical: false,
+      },
+      {
+        step: 2,
+        action:
+          'Unplug the fast charger if the phone back feels warm, and remove any thick case briefly to cool down.',
+        estimatedMins: 3,
+        safetyCritical: true,
+      },
+      {
+        step: 3,
+        action:
+          'Lower screen brightness and turn off unused Hotspot, GPS, or 5G tethering while idle.',
+        estimatedMins: 2,
+        safetyCritical: false,
+      },
+      {
+        step: 4,
+        action:
+          'Open Settings → Battery / Device Care to check if a single app is draining CPU in the background.',
+        estimatedMins: 3,
+        safetyCritical: false,
+      },
+      {
+        step: 5,
+        action:
+          'Monitor Live Telemetry for 2 minutes to confirm load settles back into the Healthy green zone.',
+        estimatedMins: 2,
+        safetyCritical: false,
+      },
+    ];
+
+    return {
+      machineId: machine.id,
+      generatedAt,
+      rootCauseTitle:
+        'High Mobile App / Browser Load & Battery Thermal Warning',
+      confidencePercent: Math.min(96, Math.round(78 + Math.min(18, zScore * 2.5))),
+      technicalAnalysis: `${machine.name} showed elevated device load (load index ${latest.vibrationRms.toFixed(2)} [${vibDelta}], thermal index ${latest.temperatureC.toFixed(1)} °C [${tempDelta}], memory/power index ${latest.currentA.toFixed(1)} A [${curDelta}], z=${zScore.toFixed(2)}σ).`,
+      safetyLockoutWarning:
+        'BATTERY THERMAL SAFETY: Unplug fast charging immediately if the phone feels hot; never charge a warm phone under pillows or bedding.',
+      repairChecklist: mobileAlertSteps,
+      shiftReschedulingAdvice:
+        'Pause heavy background apps or fast charging for 5–10 minutes until device temperature and load stabilize.',
+      estimatedRepairTimeMins: sumStepMinutes(mobileAlertSteps),
+      requiredPart: 'Battery & Background App Optimization',
+      engineSource: 'edge-fallback',
+    };
+  }
 
   if (isComputeHost) {
     if (machine.status === 'healthy') {
