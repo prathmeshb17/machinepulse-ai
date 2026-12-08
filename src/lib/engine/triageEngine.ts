@@ -27,6 +27,19 @@ export function mapFaultToRouting(machine: Machine): FaultRouting {
   const trigger = machine.lastAnalysis?.primaryTrigger ?? 'none';
   const slaHours = machine.status === 'critical' ? 2 : 12;
 
+  if (
+    machine.id === 'HOST-PC' ||
+    /laptop|browser|system monitor|desktop/i.test(
+      `${machine.type} ${machine.zone}`,
+    )
+  ) {
+    return {
+      assignedTeam: 'IT & Edge Hardware Team',
+      requiredPart: 'Thermal Coolant Valve',
+      slaHours,
+    };
+  }
+
   if (faultType === 'bearing_wear' || trigger === 'vibration') {
     return {
       assignedTeam: 'Mechanical Reliability Team',

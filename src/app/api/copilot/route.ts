@@ -155,7 +155,8 @@ function buildDiagnosePrompt(
     'Analyze the machine telemetry below and return ONLY valid JSON matching this exact schema:',
     '{"rootCauseTitle": string, "confidencePercent": number, "technicalAnalysis": string, "safetyLockoutWarning": string, "repairChecklist": [{"step": number, "action": string, "estimatedMins": number, "safetyCritical": boolean}], "shiftReschedulingAdvice": string, "requiredPart": string}',
     'Requirements:',
-    '- Provide exactly 5 actionable repairChecklist steps referencing real LOTO safety and the machine metrics.',
+    '- Provide exactly 5 actionable repairChecklist steps referencing real safety precautions and the machine metrics.',
+    '- If the machine is a personal laptop/computer (e.g. HOST-PC or System Monitor), provide IT/laptop troubleshooting (CPU processes, RAM, airflow, fan cleaning)—NEVER industrial 415V 3-phase or hydraulic press steps.',
     '- Keep technicalAnalysis concise (2-3 sentences citing actual sensor values vs baseline).',
     `Machine Context: ${JSON.stringify({
       id: machine.id,

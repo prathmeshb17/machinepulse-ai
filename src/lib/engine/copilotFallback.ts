@@ -58,6 +58,125 @@ export function generateFallbackDiagnosis(
 
   const generatedAt = new Date().toTimeString().slice(0, 8);
 
+  const isComputeHost =
+    machine.id === 'HOST-PC' ||
+    /laptop|browser|system monitor|desktop/i.test(
+      `${machine.type} ${machine.zone}`,
+    );
+
+  if (isComputeHost) {
+    if (machine.status === 'healthy') {
+      const healthyPcSteps: SopStep[] = [
+        {
+          step: 1,
+          action:
+            'Confirm laptop intake and exhaust vents are clear on a flat, hard surface for optimal cooling.',
+          estimatedMins: 2,
+          safetyCritical: false,
+        },
+        {
+          step: 2,
+          action:
+            'Check Task Manager / System Monitor to confirm no runaway background processes are holding CPU > 60%.',
+          estimatedMins: 3,
+          safetyCritical: false,
+        },
+        {
+          step: 3,
+          action:
+            'Review active browser tabs and suspend unused heavy web apps to keep memory overhead low.',
+          estimatedMins: 3,
+          safetyCritical: false,
+        },
+        {
+          step: 4,
+          action:
+            'Verify AC charger connection and battery health mode if running continuous monitoring.',
+          estimatedMins: 2,
+          safetyCritical: false,
+        },
+        {
+          step: 5,
+          action:
+            'Confirm system remains quiet, responsive, and within nominal thermal/load range.',
+          estimatedMins: 2,
+          safetyCritical: false,
+        },
+      ];
+
+      return {
+        machineId: machine.id,
+        generatedAt,
+        rootCauseTitle: 'Laptop / Host System Health — Operating Normally',
+        confidencePercent: 96,
+        technicalAnalysis: `${machine.name} is running smoothly at ${machine.healthScore}% Health (load index ${latest.vibrationRms.toFixed(2)}, thermal index ${latest.temperatureC.toFixed(1)} °C, power index ${latest.currentA.toFixed(1)} A, clock ${Math.round(latest.rpm)} MHz, z=${zScore.toFixed(2)}σ).`,
+        safetyLockoutWarning:
+          'DEVICE CARE: Keep exhaust vents unobstructed and avoid placing the laptop on soft fabric (beds/pillows) during heavy workloads.',
+        repairChecklist: healthyPcSteps,
+        shiftReschedulingAdvice:
+          'No action needed — your computer has ample headroom for normal work and live monitoring.',
+        estimatedRepairTimeMins: sumStepMinutes(healthyPcSteps),
+        requiredPart: 'No hardware part needed',
+        engineSource: 'edge-fallback',
+      };
+    }
+
+    const pcSteps: SopStep[] = [
+      {
+        step: 1,
+        action:
+          'Open Task Manager (Ctrl+Shift+Esc on Windows) and sort by CPU and Memory to identify top resource-heavy apps.',
+        estimatedMins: 3,
+        safetyCritical: false,
+      },
+      {
+        step: 2,
+        action:
+          'Close unnecessary heavy browser tabs, background updaters, or idle containers causing sustained CPU/RAM load.',
+        estimatedMins: 5,
+        safetyCritical: false,
+      },
+      {
+        step: 3,
+        action:
+          'Check cooling vents and fan airflow; move the laptop onto a hard flat desk or cooling stand.',
+        estimatedMins: 5,
+        safetyCritical: true,
+      },
+      {
+        step: 4,
+        action:
+          'If opening the chassis to clean fan dust or re-paste heatsink, shut down completely and unplug AC power first.',
+        estimatedMins: 15,
+        safetyCritical: true,
+      },
+      {
+        step: 5,
+        action:
+          'Watch the Live Telemetry load graph for 2–3 minutes to verify CPU/RAM pressure drops back into the Healthy green zone.',
+        estimatedMins: 3,
+        safetyCritical: false,
+      },
+    ];
+
+    return {
+      machineId: machine.id,
+      generatedAt,
+      rootCauseTitle:
+        'High CPU / Memory Workload & Laptop Thermal Load Spike',
+      confidencePercent: Math.min(96, Math.round(78 + Math.min(18, zScore * 2.5))),
+      technicalAnalysis: `${machine.name} experienced elevated system load (load index ${latest.vibrationRms.toFixed(2)} [${vibDelta}], thermal index ${latest.temperatureC.toFixed(1)} °C [${tempDelta}], memory/power draw ${latest.currentA.toFixed(1)} A [${curDelta}], z=${zScore.toFixed(2)}σ).`,
+      safetyLockoutWarning:
+        'ELECTRONICS SAFETY: Never spray compressed air into spinning fans or open the bottom cover while plugged into AC power or battery.',
+      repairChecklist: pcSteps,
+      shiftReschedulingAdvice:
+        'Pause heavy background downloads, video renders, or extra browser tabs for a few minutes to let CPU temperatures settle.',
+      estimatedRepairTimeMins: sumStepMinutes(pcSteps),
+      requiredPart: 'Cooling Vent Cleaning / Thermal Service',
+      engineSource: 'edge-fallback',
+    };
+  }
+
   if (
     machine.status !== 'healthy' &&
     (faultType === 'bearing_wear' || trigger === 'vibration')

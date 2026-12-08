@@ -422,9 +422,9 @@ export function FleetProvider({ children }: { children: ReactNode }) {
           rulHours: 1200,
           hourlyDowntimeCostInr: 8000,
           baseline: {
-            vibrationRms: 1.6,
-            temperatureC: 48.0,
-            currentA: 22.0,
+            vibrationRms: 1.8,
+            temperatureC: 50.0,
+            currentA: 24.0,
             rpm: Math.max(400, payload.host.avgClockMhz),
           },
           telemetry: [],
@@ -496,13 +496,13 @@ export function FleetProvider({ children }: { children: ReactNode }) {
       const cpuLoadProxyPct = Math.max(4, Math.min(95, 8 + jitterMs * 2.5));
 
       const vibrationRms = Number(
-        (1.45 + (cpuLoadProxyPct / 100) * 2.6).toFixed(2),
+        (1.65 + (cpuLoadProxyPct / 100) * 1.1).toFixed(2),
       );
       const temperatureC = Number(
-        (44 + (cpuLoadProxyPct / 100) * 28 + (heapPct / 100) * 6).toFixed(1),
+        (45 + (cpuLoadProxyPct / 100) * 28 + (heapPct / 100) * 6).toFixed(1),
       );
       const currentA = Number(
-        (19 + (cpuLoadProxyPct / 100) * 22 + (heapPct / 100) * 4).toFixed(1),
+        (21 + (cpuLoadProxyPct / 100) * 14 + (heapPct / 100) * 3).toFixed(1),
       );
 
       applyHostSnapshot({

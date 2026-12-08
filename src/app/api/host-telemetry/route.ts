@@ -85,13 +85,13 @@ export async function GET() {
   const totalMemGb = Number((totalMemBytes / 1_073_741_824).toFixed(1));
   const usedMemGb = Number((usedMemBytes / 1_073_741_824).toFixed(1));
 
-  // Calibrated so normal idle/moderate laptop usage stays Healthy (~46C, ~1.6 mm/s, ~21A)
-  const vibrationRms = Number((1.45 + (cpuUsagePct / 100) * 2.8).toFixed(2));
+  // Calibrated so normal idle/moderate laptop usage (0-45% CPU) stays Healthy (~50C, ~1.8 mm/s, ~24A)
+  const vibrationRms = Number((1.65 + (cpuUsagePct / 100) * 1.1).toFixed(2));
   const temperatureC = Number(
-    (43 + (cpuUsagePct / 100) * 34 + (memoryUsagePct / 100) * 8).toFixed(1),
+    (45 + (cpuUsagePct / 100) * 28 + (memoryUsagePct / 100) * 6).toFixed(1),
   );
   const currentA = Number(
-    (18.5 + (cpuUsagePct / 100) * 24 + (memoryUsagePct / 100) * 5).toFixed(1),
+    (21 + (cpuUsagePct / 100) * 14 + (memoryUsagePct / 100) * 3).toFixed(1),
   );
   const rpm = Math.max(400, avgClockMhz);
 
