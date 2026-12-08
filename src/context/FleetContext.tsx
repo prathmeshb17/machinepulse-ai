@@ -23,10 +23,14 @@ import { MOCK_MACHINES, MOCK_SPARE_PARTS } from '@/lib/mockFleet';
 import type {
   CsvAnalysisResult,
   FaultType,
+  FleetSnapshot,
   Machine,
+  PersistenceMode,
   SparePart,
   WorkOrder,
 } from '@/types/industrial';
+
+const LOCAL_STORAGE_KEY = 'machinepulse-fleet-v1';
 
 export type NavTabId =
   | 'floor-overview'
@@ -109,6 +113,7 @@ interface FleetContextValue {
   isSimulating: boolean;
   isScanningLaptop: boolean;
   laptopHostSnapshot: LaptopHostSnapshot | null;
+  dbMode: PersistenceMode;
   simulationSpeed: 1 | 2.5;
   tickCount: number;
   isCsvModalOpen: boolean;
@@ -159,6 +164,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const [isScanningLaptop, setIsScanningLaptop] = useState<boolean>(false);
   const [laptopHostSnapshot, setLaptopHostSnapshot] =
     useState<LaptopHostSnapshot | null>(null);
+  const [dbMode, setDbMode] = useState<PersistenceMode>('browser-local');
   const [simulationSpeed, setSimulationSpeed] = useState<1 | 2.5>(1);
   const [isCsvModalOpen, setCsvModalOpen] = useState<boolean>(false);
   const [isMobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
@@ -172,6 +178,8 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const nextToastIdRef = useRef<number>(1);
   const prevWorkOrdersRef = useRef<WorkOrder[]>(simState.workOrders);
   const suppressNextOrderToastRef = useRef<boolean>(false);
+  const hasHydratedDbRef = useRef<boolean>(false);
+  const skipNextDbSaveRef = useRef<boolean>(false);
 
   const dismissToast = useCallback((toastId: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== toastId));
@@ -190,6 +198,119 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  // Hydrate fleet state from server database (or browser storage fallback) on mount
+  useEffect(() => {
+    let active = true;
+
+    const applySnapshot = (snapshot: FleetSnapshot) => {
+      if (!snapshot.machines || snapshot.machines.length === 0) return;
+      suppressNextOrderToastRef.current = true;
+      skipNextDbSaveRef.current = true;
+      setSimState({
+        machines: snapshot.machines,
+        workOrders: snapshot.workOrders,
+        tickCount: 0,
+      });
+      setSpareParts(snapshot.spareParts);
+      setVerifiedSavingsInr(snapshot.verifiedSavingsInr);
+      setPartsSpendInr(snapshot.partsSpendInr);
+      setSelectedMachineId(snapshot.machines[0].id);
+    };
+
+    const loadPersistedFleet = async () => {
+      try {
+        const res = await fetch('/api/fleet', { cache: 'no-store' });
+        if (res.ok && active) {
+          const data = (await res.json()) as {
+            mode: PersistenceMode;
+            hasSavedRecord: boolean;
+            snapshot: FleetSnapshot;
+          };
+          setDbMode(data.mode);
+
+          if (data.hasSavedRecord && data.snapshot) {
+            applySnapshot(data.snapshot);
+            hasHydratedDbRef.current = true;
+            return;
+          }
+        }
+      } catch {
+        // Fallback to localStorage below
+      }
+
+      if (!active) return;
+
+      try {
+        const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as FleetSnapshot;
+          if (
+            Array.isArray(parsed.machines) &&
+            parsed.machines.length > 0 &&
+            Array.isArray(parsed.workOrders) &&
+            Array.isArray(parsed.spareParts)
+          ) {
+            applySnapshot(parsed);
+          }
+        }
+      } catch {
+        // Ignore malformed localStorage cache
+      } finally {
+        hasHydratedDbRef.current = true;
+      }
+    };
+
+    void loadPersistedFleet();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-persist fleet changes (debounced) to both server DB and localStorage
+  useEffect(() => {
+    if (!hasHydratedDbRef.current) {
+      return undefined;
+    }
+
+    if (skipNextDbSaveRef.current) {
+      skipNextDbSaveRef.current = false;
+      return undefined;
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      const snapshot: FleetSnapshot = {
+        machines: simState.machines,
+        workOrders: simState.workOrders,
+        spareParts,
+        verifiedSavingsInr,
+        partsSpendInr,
+        updatedAt: new Date().toISOString(),
+      };
+
+      try {
+        window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(snapshot));
+      } catch {
+        // Ignore storage quota errors
+      }
+
+      void fetch('/api/fleet', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(snapshot),
+      }).catch(() => {
+        // Non-blocking sync
+      });
+    }, 350);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [
+    simState.machines,
+    simState.workOrders,
+    spareParts,
+    verifiedSavingsInr,
+    partsSpendInr,
+  ]);
 
   // Detect new or escalated work orders across ticks, fault injections, and CSV uploads
   useEffect(() => {
@@ -784,6 +905,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
 
   const resetFleet = useCallback(() => {
     suppressNextOrderToastRef.current = true;
+    skipNextDbSaveRef.current = true;
     setIsSimulating(false);
     setIsScanningLaptop(false);
     setLaptopHostSnapshot(null);
@@ -795,6 +917,16 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     setSpareParts(MOCK_SPARE_PARTS.map((p) => ({ ...p })));
     setVerifiedSavingsInr(0);
     setPartsSpendInr(0);
+    setSelectedMachineId(MOCK_MACHINES[0]?.id ?? 'CNC-01');
+
+    try {
+      window.localStorage.removeItem(LOCAL_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    void fetch('/api/fleet', { method: 'DELETE' }).catch(() => {
+      // Non-blocking reset
+    });
   }, []);
 
   const launchJudgeDemo = useCallback(() => {
@@ -877,6 +1009,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
         isSimulating,
         isScanningLaptop,
         laptopHostSnapshot,
+        dbMode,
         simulationSpeed,
         tickCount: simState.tickCount,
         isCsvModalOpen,

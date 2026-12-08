@@ -133,3 +133,18 @@ export interface CopilotMessage {
   timestamp: string;
   engineSource?: CopilotEngineSource;
 }
+
+export type PersistenceMode =
+  | 'supabase'
+  | 'upstash'
+  | 'local-file'
+  | 'browser-local';
+
+export interface FleetSnapshot {
+  machines: Machine[];
+  workOrders: WorkOrder[];
+  spareParts: SparePart[];
+  verifiedSavingsInr: number;
+  partsSpendInr: number;
+  updatedAt: string;
+}

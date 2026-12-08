@@ -5,11 +5,20 @@ import {
   Bot,
   ClipboardList,
   Cpu,
+  Database,
   LayoutGrid,
   Package,
   X,
 } from 'lucide-react';
 import { useFleet, type NavTabId } from '@/context/FleetContext';
+import type { PersistenceMode } from '@/types/industrial';
+
+const DB_MODE_LABEL: Record<PersistenceMode, string> = {
+  supabase: 'DB: Cloud Postgres',
+  upstash: 'DB: Cloud Redis',
+  'local-file': 'DB: Local File Sync',
+  'browser-local': 'DB: Browser Storage',
+};
 
 const NAV_ITEMS: Array<{
   id: NavTabId;
@@ -32,6 +41,7 @@ export function Sidebar() {
     spareParts,
     isSimulating,
     simulationSpeed,
+    dbMode,
     isMobileNavOpen,
     setMobileNavOpen,
   } = useFleet();
@@ -143,6 +153,10 @@ export function Sidebar() {
                 ? `Streaming at ${simulationSpeed}x`
                 : `${machines.length} Machines Connected`}
             </span>
+          </div>
+          <div className="mt-2 flex items-center gap-1.5 border-t border-slate-200 pt-2 text-[11px] text-slate-500">
+            <Database className="h-3 w-3 text-cyan-600" />
+            <span className="font-mono">{DB_MODE_LABEL[dbMode]}</span>
           </div>
         </div>
       </div>
