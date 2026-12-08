@@ -608,6 +608,16 @@ export function generateFallbackChatReply(
   const latest = getLatestPoint(target);
   const z = target.lastAnalysis?.zScore ?? latest.zScore;
 
+  const isTargetMobile = /android|iphone|ipad|ipod|mobile|tablet/i.test(
+    `${target.name} ${target.type} ${target.zone}`,
+  );
+  const isTargetPc =
+    !isTargetMobile &&
+    (target.id === 'HOST-PC' ||
+      /laptop|browser|system monitor|desktop|windows|mac|linux/i.test(
+        `${target.name} ${target.type} ${target.zone}`,
+      ));
+
   const healthyCount = allMachines.filter((m) => m.status === 'healthy').length;
   const criticalMachines = allMachines.filter((m) => m.status === 'critical');
   const watchMachines = allMachines.filter((m) => m.status === 'watch');
@@ -624,40 +634,92 @@ export function generateFallbackChatReply(
         ? `${criticalMachines.map((m) => m.id).join(', ')} needs urgent attention right now`
         : watchMachines.length > 0
           ? `${watchMachines.map((m) => m.id).join(', ')} should be checked soon`
-          : 'all machines are running smoothly';
-    return `Hey! Good to see you on shift. Quick pulse check: ${healthyCount} of ${allMachines.length} machines are healthy and ${alertNote}. You're currently looking at ${machine.id} (${machine.name}) — ask me anything about batch safety, repairs, spare parts, or how any metric works!`;
+          : 'all monitored machines are running smoothly';
+    return `Hey! Good to see you on shift. Quick pulse check: ${healthyCount} of ${allMachines.length} machines are healthy and ${alertNote}. You're currently looking at ${target.id} (${target.name}) — ask me anything about battery/device health, batch safety, repairs, or spare parts!`;
   }
 
   // 2. Casual check-ins & gratitude
   if (/\b(how are you|how r u|how's it going|what's up|whats up)\b/.test(q)) {
-    return `Doing great and keeping an eye on all ${allMachines.length} machines! Right now there are ${activeOrders.length} active alert(s) on the floor, and ${target.id} is ${target.status === 'healthy' ? 'running smoothly' : `flagged as ${target.status.toUpperCase()}`}. What would you like to check?`;
+    return `Doing great and keeping an eye on all ${allMachines.length} assets! Right now there are ${activeOrders.length} active alert(s), and ${target.id} is ${target.status === 'healthy' ? 'running smoothly' : `flagged as ${target.status.toUpperCase()}`}. What would you like me to check?`;
   }
 
   if (/^(thanks|thank you|thx|ty|awesome|great|nice|cool|ok|okay|got it)\b/.test(q)) {
-    return `Anytime! Always here if you want to check another machine, review a repair step, or test a fault scenario.`;
+    return `Anytime! Always here if you want to check another machine, troubleshoot battery/heating, or review repair steps.`;
   }
 
   if (/\b(who are you|what can you do|help me|what do you do|capabilities)\b/.test(q)) {
-    return `I'm your Shift Engineer buddy! I watch live sensor streams across all ${allMachines.length} factory machines and can help you with:\n• Batch safety ("Can ${target.id} finish a 2-hour run?")\n• Highest ₹ downtime risk across the floor\n• Specific machine checks (just name CNC-01, HYD-03, etc.)\n• Spare parts & work-order priorities\n• Plain-English explanations of OEE, Z-score, RUL, or LOTO safety.`;
+    return `I'm your MachinePulse AI assistant! I can help you with:\n• Device health (battery drain, overheating, slow performance, RAM/CPU load)\n• Factory batch safety ("Can CNC-01 finish a 2-hour run?")\n• Highest ₹ downtime risk & spare-part priorities\n• Specific machines (just name HYD-03, CNC-01, or HOST-PC)\n• Plain-English meanings of OEE, Z-score, RUL, and LOTO.`;
   }
 
-  // 3. Plain-English concept explanations (OEE, Z-score, RUL, LOTO)
+  // 3. Battery & charging issues (Mobile / Laptop)
+  if (/\b(battery|drain|draining|fastly|charge|charging|charger|power bank|backup)\b/.test(q)) {
+    if (isTargetMobile) {
+      return `Fast battery drain on ${target.name} usually comes from 3 things:\n1. High screen brightness, 120Hz display, or 5G/Hotspot/GPS running constantly.\n2. Background apps (social media, video calls, camera, or games) holding CPU awake — check Settings → Battery / Device Care to see the top draining app and restrict/close it.\n3. Weak mobile signal or heat while fast-charging.\nRight now browser load on your phone is ${latest.vibrationRms.toFixed(2)} (thermal index ${latest.temperatureC.toFixed(1)} °C, ${target.healthScore}% health).`;
+    }
+    if (isTargetPc) {
+      return `If your laptop battery is draining quickly on ${target.name}, check Task Manager → Processes/Power Usage for heavy background apps, lower screen brightness, switch Windows Power Mode to "Best power efficiency", and unplug unused USB peripherals. Current system load index is ${latest.vibrationRms.toFixed(2)} (${target.healthScore}% health).`;
+    }
+    return `For ${target.id}, check its electrical supply & backup UPS stability (current draw is ${latest.currentA.toFixed(1)} A vs ${target.baseline.currentA.toFixed(1)} A baseline).`;
+  }
+
+  // 4. Slow / lagging / hanging / RAM / storage issues
+  if (/\b(slow|lag|lagging|hang|hanging|freeze|freezing|stuck|ram|memory|storage|full)\b/.test(q)) {
+    if (isTargetMobile) {
+      return `If your phone feels slow or laggy:\n1. Close unused browser tabs and swipe away heavy apps.\n2. Check Settings → Storage — keep at least 15–20% free space so Android/iOS doesn't stutter.\n3. Restart the phone once if it's been running for days without a reboot.\nCurrent device health score is ${target.healthScore}% (z=${z.toFixed(2)}σ).`;
+    }
+    if (isTargetPc) {
+      return `If ${target.name} is lagging, open Task Manager (Ctrl+Shift+Esc) to check if CPU or RAM is maxed out, close heavy browser tabs or background updaters, and ensure at least 15% SSD free space. Current health is ${target.healthScore}% (z=${z.toFixed(2)}σ).`;
+    }
+    return `${target.id} is currently running at ${Math.round(latest.rpm)} RPM vs ${target.baseline.rpm} RPM baseline (Performance OEE: ${target.oee.performance.toFixed(1)}%). Inspect drive belt tension or VFD speed command if throughput feels sluggish.`;
+  }
+
+  // 5. Network / Wi-Fi / offline / connection questions
+  if (/\b(wifi|wi-fi|internet|network|offline|signal|connect|connection)\b/.test(q)) {
+    return `MachinePulse AI keeps working even on poor factory Wi-Fi! Local sensor math, CSV scanning, and my Edge Rule Engine run offline-safe without dropping alerts. If you want live Gemini/Groq LLM chat on Vercel, add GEMINI_API_KEY or GROQ_API_KEY in Vercel Environment Variables.`;
+  }
+
+  // 6. Industrial real-world symptoms (noise, smoke, leak, quality/scrap, won't start)
+  if (/\b(noise|grinding|rattle|rattling|sound|loud|squeak)\b/.test(q)) {
+    if (isTargetMobile || isTargetPc) {
+      return `If your ${isTargetMobile ? 'device speaker/vibrator' : 'laptop fan'} is making unusual noise, check for dust in vents, close heavy CPU tasks so fans spin down, and keep the device on a flat hard surface.`;
+    }
+    return `Unusual grinding or rattling on ${target.id} strongly points to bearing wear, loose mounting bolts, or belt misalignment. ${target.id}'s Vibration RMS is ${latest.vibrationRms.toFixed(2)} mm/s (baseline ${target.baseline.vibrationRms.toFixed(2)} mm/s). Click "Run AI Root-Cause Diagnosis" on the left for the full LOTO inspection checklist.`;
+  }
+
+  if (/\b(leak|leaking|oil|hydraulic|pressure|seal)\b/.test(q)) {
+    return `For oil or pressure leaks on ${target.id}, depressurize the circuit and perform LOTO before inspecting hoses, fittings, and cylinder seals. Check Hydraulic Seal Kit stock in Spare Parts & ROI before dispatching.`;
+  }
+
+  if (/\b(smoke|burn|burning|spark|smell|trip|tripped|breaker|not starting|won't start)\b/.test(q)) {
+    return `STOP IMMEDIATELY if you notice smoke, burning smell, sparks, or a tripped breaker! Hit the E-Stop, lock out the main 415V isolator (LOTO), and do not restart ${target.id} until Electrical & Drives Team tests phase insulation resistance (Megger).`;
+  }
+
+  if (/\b(scrap|defect|defects|quality|bad parts|accuracy|tolerance)\b/.test(q)) {
+    return `${target.id}'s Quality OEE is ${target.oee.quality.toFixed(1)}%. High spindle vibration (${latest.vibrationRms.toFixed(2)} mm/s) or thermal expansion (${latest.temperatureC.toFixed(1)} °C) usually causes surface finish defects and dimensional drift—inspect tooling/bearings if scrap rises.`;
+  }
+
+  // 7. App usage how-to questions
+  if (/\b(how to|how do i|add machine|upload csv|csv|demo|reset|database|save)\b/.test(q)) {
+    return `Quick app guide:\n• Add a machine: Click "+ Add Machine" on Floor Overview.\n• Scan your own device: Click "Scan This Laptop / Device".\n• Upload real logs: Click "Upload CSV" in the header (works with comma, semicolon, or tab CSVs).\n• Auto-save: Changes sync automatically via our database layer (shown at the bottom of the sidebar).`;
+  }
+
+  // 8. Plain-English concept explanations (OEE, Z-score, RUL, LOTO)
   if (/\b(what is|explain|meaning of|define)\b/.test(q) || /\b(oee|z-score|z score|rul|loto)\b/.test(q)) {
     if (q.includes('oee')) {
       return `OEE (Overall Equipment Effectiveness) is like a machine's report card out of 100%, combining Availability (uptime), Performance (speed), and Quality (defect-free output). Right now ${target.id}'s OEE is ${target.oee.overall.toFixed(1)}% (Availability ${target.oee.availability}%, Performance ${target.oee.performance}%, Quality ${target.oee.quality}%).`;
     }
     if (q.includes('z-score') || q.includes('z score') || q.includes('sigma')) {
-      return `Think of Z-score as a "weirdness meter": it measures how far today's sensor reading is from normal. Under 2.0σ is Healthy, 2.0–3.4σ means Needs Check (Watch), and 3.5σ+ is Critical. ${target.id} is currently at z=${z.toFixed(2)}σ.`;
+      return `Think of Z-score as a "weirdness meter": it measures how far today's reading is from normal. Under 2.0σ is Healthy, 2.0–3.4σ means Needs Check, and 3.5σ+ is Critical. ${target.id} is currently at z=${z.toFixed(2)}σ.`;
     }
     if (q.includes('rul')) {
-      return `RUL stands for Remaining Useful Life — an estimate of how many operating hours a machine has left before a likely breakdown if nothing is fixed. ${target.id} currently has ~${target.rulHours} hrs of RUL.`;
+      return `RUL stands for Remaining Useful Life — an estimate of how many operating hours an asset has left before a likely issue if nothing is changed. ${target.id} currently shows ~${target.rulHours} hrs of RUL.`;
     }
     if (q.includes('loto')) {
-      return `LOTO means Lockout/Tagout: before any technician opens a machine guard or touches wiring, they isolate the main 415V power breaker, bleed hydraulic/air pressure, and attach a personal padlock + tag so nobody can accidentally turn it on.`;
+      return `LOTO means Lockout/Tagout: before any technician opens a factory machine guard or touches wiring, they shut off the main 415V breaker, bleed stored hydraulic/air pressure, and attach a personal padlock + tag so nobody can accidentally turn it on.`;
     }
   }
 
-  // 4. Batch safety question
+  // 9. Batch safety question
   if (
     q.includes('batch') ||
     q.includes('2-hour') ||
@@ -666,15 +728,15 @@ export function generateFallbackChatReply(
     q.includes('finish')
   ) {
     if (target.status === 'critical') {
-      return `NO — Do NOT run a 2-hour batch on ${target.id} (${target.name}). It is currently CRITICAL (z=${z.toFixed(2)}σ, Health ${target.healthScore}%, Est. RUL ${target.rulHours} hrs, Vibration ${latest.vibrationRms.toFixed(2)} mm/s, Temp ${latest.temperatureC.toFixed(1)} °C). Continuing exposes the plant to ${formatInrPlain(target.hourlyDowntimeCostInr)}/hr unplanned downtime. Pause at the current cycle boundary and run LOTO service immediately.`;
+      return `NO — Do NOT run a 2-hour batch on ${target.id} (${target.name}). It is currently CRITICAL (z=${z.toFixed(2)}σ, Health ${target.healthScore}%, Est. RUL ${target.rulHours} hrs). Continuing exposes the plant to ${formatInrPlain(target.hourlyDowntimeCostInr)}/hr unplanned downtime. Pause and inspect immediately.`;
     }
     if (target.status === 'watch') {
-      return `CAUTION — ${target.id} needs attention (z=${z.toFixed(2)}σ, Health ${target.healthScore}%, Est. RUL ${target.rulHours} hrs). It can likely finish a single 2-hour batch under lighter load, provided operators watch ${target.lastAnalysis?.primaryTrigger ?? 'telemetry'} closely and service it right after to protect ${formatInrPlain(target.lastAnalysis?.estimatedLossPreventedInr ?? target.hourlyDowntimeCostInr * 6)} in potential downtime.`;
+      return `CAUTION — ${target.id} needs attention (z=${z.toFixed(2)}σ, Health ${target.healthScore}%, Est. RUL ${target.rulHours} hrs). It can likely finish a single 2-hour batch under lighter load, provided operators watch ${target.lastAnalysis?.primaryTrigger ?? 'telemetry'} closely and service it right after.`;
     }
-    return `YES — ${target.id} (${target.name}) is HEALTHY (z=${z.toFixed(2)}σ, Health ${target.healthScore}%, OEE ${target.oee.overall.toFixed(1)}%, Est. RUL ${target.rulHours} hrs). All 4 sensors are inside normal limits, so a 2-hour batch is safe to run.`;
+    return `YES — ${target.id} (${target.name}) is HEALTHY (z=${z.toFixed(2)}σ, Health ${target.healthScore}%, OEE ${target.oee.overall.toFixed(1)}%, Est. RUL ${target.rulHours} hrs). All readings are inside normal limits, so a 2-hour run is safe.`;
   }
 
-  // 5. Highest ₹ downtime risk / ROI / money saved
+  // 10. Highest ₹ downtime risk / ROI / money saved
   if (
     q.includes('highest') ||
     q.includes('risk') ||
@@ -710,16 +772,16 @@ export function generateFallbackChatReply(
     }
 
     if (atRisk.length === 0) {
-      return `Great news: all ${allMachines.length} machines are currently HEALTHY! By hourly production value, ${top.id} (${top.name}) carries the highest downtime rate at ${formatInrPlain(top.hourlyDowntimeCostInr)}/hr, followed by ${sortedByRisk[1]?.id ?? 'N/A'} (${formatInrPlain(sortedByRisk[1]?.hourlyDowntimeCostInr ?? 0)}/hr).`;
+      return `Great news: all ${allMachines.length} assets are currently HEALTHY! By hourly production value, ${top.id} (${top.name}) carries the highest downtime rate at ${formatInrPlain(top.hourlyDowntimeCostInr)}/hr, followed by ${sortedByRisk[1]?.id ?? 'N/A'} (${formatInrPlain(sortedByRisk[1]?.hourlyDowntimeCostInr ?? 0)}/hr).`;
     }
 
     const topSavings =
       top.lastAnalysis?.estimatedLossPreventedInr ??
       top.hourlyDowntimeCostInr * 10;
-    return `Highest Risk Asset: ${top.id} (${top.name}, ${top.zone}) — Status ${top.status.toUpperCase()}, RUL ${top.rulHours} hrs, downtime rate ${formatInrPlain(top.hourlyDowntimeCostInr)}/hr, and ${formatInrPlain(topSavings)} at-risk intervention value. Across ${atRisk.length} machine(s) needing attention, total active downtime exposure being prevented is ${formatInrPlain(totalAtRiskInr)}.`;
+    return `Highest Risk Asset: ${top.id} (${top.name}, ${top.zone}) — Status ${top.status.toUpperCase()}, RUL ${top.rulHours} hrs, downtime rate ${formatInrPlain(top.hourlyDowntimeCostInr)}/hr, and ${formatInrPlain(topSavings)} at-risk intervention value. Across ${atRisk.length} asset(s) needing attention, total active downtime exposure being prevented is ${formatInrPlain(totalAtRiskInr)}.`;
   }
 
-  // 6. Spare parts & shift actions priority
+  // 11. Spare parts & shift actions priority
   if (
     q.includes('part') ||
     q.includes('spare') ||
@@ -759,7 +821,7 @@ export function generateFallbackChatReply(
     return `${orderText} ${partsText}`;
   }
 
-  // 7. Floor-wide status overview
+  // 12. Floor-wide status overview
   if (
     q.includes('all machine') ||
     q.includes('floor') ||
@@ -767,31 +829,35 @@ export function generateFallbackChatReply(
     q.includes('fleet') ||
     q.includes('summary') ||
     q.includes('status') ||
-    q.includes('overview')
+    q.includes('overview') ||
+    q.includes('health')
   ) {
     const list = allMachines
       .map((m) => `${m.id} (${m.status === 'watch' ? 'Needs Check' : m.status}, ${m.healthScore}%)`)
       .join(', ');
-    return `Here's the live floor snapshot (${healthyCount}/${allMachines.length} healthy, ${activeOrders.length} active alert(s)): ${list}. Want me to zoom into any specific machine?`;
+    return `Here's the live floor snapshot (${healthyCount}/${allMachines.length} healthy, ${activeOrders.length} active alert(s)): ${list}. Want me to inspect any specific one?`;
   }
 
-  // 8. Specific sensor channel questions
+  // 13. Specific sensor channel questions
   if (/\b(vibration|vib|shake|bearing)\b/.test(q)) {
-    return `${target.id} vibration is ${latest.vibrationRms.toFixed(2)} mm/s (normal baseline: ${target.baseline.vibrationRms.toFixed(2)} mm/s, ${pctDelta(latest.vibrationRms, target.baseline.vibrationRms)}). ${latest.vibrationRms > target.baseline.vibrationRms * 1.25 ? 'That is elevated — worth checking bearing alignment or running AI Root-Cause Diagnosis.' : 'That looks steady and within normal limits.'}`;
+    return `${target.id} vibration/load index is ${latest.vibrationRms.toFixed(2)} (baseline: ${target.baseline.vibrationRms.toFixed(2)}, ${pctDelta(latest.vibrationRms, target.baseline.vibrationRms)}). ${latest.vibrationRms > target.baseline.vibrationRms * 1.25 ? 'That is elevated — worth inspecting right away.' : 'That looks steady and within normal limits.'}`;
   }
-  if (/\b(temp|temperature|heat|hot|cool|overheat)\b/.test(q)) {
-    return `${target.id} core temperature is ${latest.temperatureC.toFixed(1)} °C (normal baseline: ${target.baseline.temperatureC.toFixed(1)} °C, ${pctDelta(latest.temperatureC, target.baseline.temperatureC)}). ${latest.temperatureC > target.baseline.temperatureC * 1.15 ? 'It is running warm — check coolant flow and fan filters.' : 'Temperature is right in the safe zone.'}`;
+  if (/\b(temp|temperature|heat|hot|warm|cool|overheat)\b/.test(q)) {
+    if (isTargetMobile) {
+      return `${target.name} thermal load index is ${latest.temperatureC.toFixed(1)} °C (${target.healthScore}% health). If the back feels physically warm, unplug fast charging briefly, remove thick cases, and close heavy camera/game apps.`;
+    }
+    return `${target.id} temperature is ${latest.temperatureC.toFixed(1)} °C (baseline: ${target.baseline.temperatureC.toFixed(1)} °C, ${pctDelta(latest.temperatureC, target.baseline.temperatureC)}). ${latest.temperatureC > target.baseline.temperatureC * 1.15 ? 'It is running warm — check cooling airflow/coolant.' : 'Temperature is right in the safe zone.'}`;
   }
   if (/\b(current|amps|amp|power|electric|voltage|surge)\b/.test(q)) {
-    return `${target.id} motor current is ${latest.currentA.toFixed(1)} A (normal baseline: ${target.baseline.currentA.toFixed(1)} A, ${pctDelta(latest.currentA, target.baseline.currentA)}). ${latest.currentA > target.baseline.currentA * 1.15 ? 'Power draw is elevated — inspect phase balance and drive load.' : 'Electrical draw looks normal.'}`;
+    return `${target.id} power/current index is ${latest.currentA.toFixed(1)} A (baseline: ${target.baseline.currentA.toFixed(1)} A, ${pctDelta(latest.currentA, target.baseline.currentA)}). ${latest.currentA > target.baseline.currentA * 1.15 ? 'Draw is elevated — check load or supply balance.' : 'Power draw looks normal.'}`;
   }
-  if (/\b(rpm|speed|fast|slow)\b/.test(q)) {
-    return `${target.id} is running at ${Math.round(latest.rpm)} RPM (normal baseline: ${target.baseline.rpm} RPM, ${pctDelta(latest.rpm, target.baseline.rpm)}).`;
+  if (/\b(rpm|speed|fast|clock)\b/.test(q)) {
+    return `${target.id} speed/clock is ${Math.round(latest.rpm)} (baseline: ${target.baseline.rpm}, ${pctDelta(latest.rpm, target.baseline.rpm)}).`;
   }
 
-  // 9. Explicit machine check or natural follow-up ("tell me more", "why", etc.)
+  // 14. Explicit machine check or natural follow-up ("tell me more", "why", etc.)
   if (explicitlyMentioned) {
-    return `${target.id} (${target.name} in ${target.zone}) is currently ${target.status === 'watch' ? 'NEEDS CHECK' : target.status.toUpperCase()} — Health ${target.healthScore}%, OEE ${target.oee.overall.toFixed(1)}%, Est. RUL ${target.rulHours} hrs. Live sensors: Vibration ${latest.vibrationRms.toFixed(2)} mm/s, Temp ${latest.temperatureC.toFixed(1)} °C, Current ${latest.currentA.toFixed(1)} A, Speed ${Math.round(latest.rpm)} RPM.`;
+    return `${target.id} (${target.name} in ${target.zone}) is currently ${target.status === 'watch' ? 'NEEDS CHECK' : target.status.toUpperCase()} — Health ${target.healthScore}%, OEE ${target.oee.overall.toFixed(1)}%, Est. RUL ${target.rulHours} hrs (z=${z.toFixed(2)}σ).`;
   }
 
   const lastAssistantMsg = [...history]
@@ -802,10 +868,15 @@ export function generateFallbackChatReply(
     /\b(why|how|more|details|fix|solve|what now)\b/.test(q)
   ) {
     return target.status === 'healthy'
-      ? `${target.id} is already healthy (${target.healthScore}% health, z=${z.toFixed(2)}σ), so no repair is needed right now! If you want to test a repair workflow, click "Inject Test Fault Here" above or switch Target Asset to a machine that needs attention.`
-      : `For ${target.id}, ${target.lastAnalysis?.explanation ?? 'telemetry is drifting from baseline.'} Click "Run AI Root-Cause Diagnosis" on the left to get the exact LOTO warning and 5-step repair checklist.`;
+      ? `${target.id} is already healthy (${target.healthScore}% health, z=${z.toFixed(2)}σ), so nothing urgent is wrong! Click "Run AI Root-Cause Diagnosis" for preventive care tips, or ask me about another machine like HYD-03.`
+      : `For ${target.id}, ${target.lastAnalysis?.explanation ?? 'telemetry is drifting from baseline.'} Click "Run AI Root-Cause Diagnosis" on the left for the step-by-step repair checklist.`;
   }
 
-  // 10. Conversational general fallback
-  return `Got it! On ${target.id} (${target.name}), everything is ${target.status === 'healthy' ? 'running smoothly' : `in ${target.status.toUpperCase()} state`} (${target.healthScore}% health, ${target.oee.overall.toFixed(1)}% OEE, ${target.rulHours} hrs left), and there are ${activeOrders.length} active alert(s) across the floor. Feel free to ask me about any specific machine (like HYD-03 or CNC-01), spare parts, ₹ savings, or factory terms!`;
+  // 15. Non-repeating conversational fallback when running in offline Edge mode
+  const variants = [
+    `I'm running in offline Edge Rule mode right now (no cloud LLM key configured), so I specialize in live device health, battery/heating/lag tips, factory machines, ₹ downtime risks, and spare parts. Could you rephrase your question around ${target.id} or another machine?`,
+    `Good question about "${question.trim().slice(0, 60)}"! In offline Edge mode I can directly check ${target.id} (${target.healthScore}% health), compare factory ₹ risks, explain battery/heating/slowness issues, or inspect HYD-03 / CNC-01. What would you like to check first?`,
+  ];
+  const lastReply = lastAssistantMsg?.content ?? '';
+  return lastReply === variants[0] ? variants[1] : variants[0];
 }

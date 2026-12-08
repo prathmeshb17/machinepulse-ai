@@ -29,10 +29,16 @@ import type {
   DiagnosticReport,
 } from '@/types/industrial';
 
-const QUICK_PROMPTS = [
+const INDUSTRIAL_QUICK_PROMPTS = [
   'Can this machine finish a 2-hour batch safely?',
   'Which machine has the highest ₹ downtime risk right now?',
   'What spare parts and shift actions should I prioritize?',
+] as const;
+
+const DEVICE_QUICK_PROMPTS = [
+  'Why is my battery draining fast or device running warm?',
+  'How is my device health right now?',
+  'Which factory machine has the highest ₹ risk?',
 ] as const;
 
 const ENGINE_BADGE: Record<
@@ -95,6 +101,14 @@ export function AiCopilotView() {
 
   const latest = getLatestTelemetry(selectedMachine);
   const statusMeta = STATUS_META[selectedMachine.status];
+  const isPersonalDevice =
+    selectedMachine.id === 'HOST-PC' ||
+    /android|iphone|ipad|mobile|laptop|browser|system monitor/i.test(
+      `${selectedMachine.name} ${selectedMachine.type} ${selectedMachine.zone}`,
+    );
+  const quickPrompts = isPersonalDevice
+    ? DEVICE_QUICK_PROMPTS
+    : INDUSTRIAL_QUICK_PROMPTS;
   const activeWorkOrder = workOrders.find(
     (wo) =>
       wo.machineId === selectedMachine.id &&
@@ -454,14 +468,17 @@ export function AiCopilotView() {
                   <Wrench className="h-6 w-6" />
                 </div>
                 <h2 className="mt-4 text-base font-semibold text-slate-900">
-                  Ready for Root-Cause &amp; LOTO SOP Generation
+                  {isPersonalDevice
+                    ? 'Ready for Device Health & Care Checklist'
+                    : 'Ready for Root-Cause & LOTO SOP Generation'}
                 </h2>
                 <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-500">
                   Click{' '}
                   <strong className="text-cyan-700">
                     Run AI Root-Cause Diagnosis
                   </strong>{' '}
-                  above to analyze {selectedMachine.id} telemetry, generate LOTO lockout precautions, and build a 5-step repair checklist.
+                  above to analyze {selectedMachine.id} readings and build a 5-step{' '}
+                  {isPersonalDevice ? 'device care' : 'LOTO repair'} checklist.
                 </p>
               </div>
             )
@@ -701,7 +718,7 @@ export function AiCopilotView() {
 
           <div className="space-y-2.5 border-t border-slate-200 bg-slate-50 p-3.5">
             <div className="flex flex-wrap gap-1.5">
-              {QUICK_PROMPTS.map((prompt) => (
+              {quickPrompts.map((prompt) => (
                 <button
                   key={prompt}
                   type="button"
