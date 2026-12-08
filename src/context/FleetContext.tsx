@@ -235,7 +235,9 @@ export function FleetProvider({ children }: { children: ReactNode }) {
     const intervalId = window.setInterval(() => {
       setSimState((prev) => {
         const nextMachines = prev.machines.map((m) =>
-          isScanningLaptop && m.id === 'HOST-PC' ? m : generateNextTick(m),
+          isScanningLaptop && (m.id === 'HOST-PC' || m.id === 'CLOUD-SRV')
+            ? m
+            : generateNextTick(m),
         );
         const nextWorkOrders = syncWorkOrdersForFleet(
           nextMachines,
@@ -251,6 +253,11 @@ export function FleetProvider({ children }: { children: ReactNode }) {
 
     return () => window.clearInterval(intervalId);
   }, [isSimulating, simulationSpeed, isScanningLaptop]);
+
+  const isLocalHostSession =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1');
 
   useEffect(() => {
     if (!isScanningLaptop) {
@@ -284,12 +291,16 @@ export function FleetProvider({ children }: { children: ReactNode }) {
         });
 
         setSimState((prev) => {
-          const existing = prev.machines.find((m) => m.id === 'HOST-PC');
+          const isCloud = data.isCloudHosted || !isLocalHostSession;
+          const hostId = isCloud ? 'CLOUD-SRV' : 'HOST-PC';
+          const existing = prev.machines.find((m) => m.id === hostId);
           const baseMachine: Machine = existing ?? {
-            id: 'HOST-PC',
-            name: data.host.cpuModel,
+            id: hostId,
+            name: isCloud
+              ? `Cloud Server (${data.host.cpuModel})`
+              : data.host.cpuModel,
             type: `${data.host.coreCount}-Core System Monitor`,
-            zone: data.isCloudHosted ? 'Host Server' : 'This Laptop',
+            zone: isCloud ? 'Vercel Cloud Server' : 'This Laptop',
             status: 'healthy',
             healthScore: 100,
             oee: {
@@ -330,7 +341,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
 
           const nextMachines = existing
             ? prev.machines.map((m) =>
-                m.id === 'HOST-PC' ? updatedHostMachine : m,
+                m.id === hostId ? updatedHostMachine : m,
               )
             : [updatedHostMachine, ...prev.machines];
 
@@ -359,7 +370,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [isScanningLaptop]);
+  }, [isScanningLaptop, isLocalHostSession]);
 
   const setActiveTab = useCallback(
     (tab: NavTabId) => {
@@ -384,23 +395,34 @@ export function FleetProvider({ children }: { children: ReactNode }) {
   const toggleLaptopScan = useCallback(() => {
     setIsScanningLaptop((prev) => {
       const next = !prev;
+      const hostId = isLocalHostSession ? 'HOST-PC' : 'CLOUD-SRV';
       if (next) {
-        setSelectedMachineId('HOST-PC');
-        pushToast(
-          'Live Laptop Scan Started',
-          'Reading real-time CPU, RAM & clock telemetry every 2s (read-only)',
-          'info',
-        );
+        setSelectedMachineId(hostId);
+        if (isLocalHostSession) {
+          pushToast(
+            'Live Laptop Scan Started',
+            'Reading real-time CPU, RAM & clock telemetry every 2s (read-only)',
+            'info',
+          );
+        } else {
+          pushToast(
+            'Scanning Vercel Cloud Server (Not Your Laptop)',
+            'Browsers block websites from reading your personal hardware. Use Upload CSV for your laptop log, or run locally.',
+            'warning',
+          );
+        }
       } else {
         pushToast(
-          'Live Laptop Scan Paused',
-          'Stopped reading local host system metrics',
+          isLocalHostSession
+            ? 'Live Laptop Scan Paused'
+            : 'Cloud Server Scan Paused',
+          'Stopped reading host system metrics',
           'info',
         );
       }
       return next;
     });
-  }, [pushToast]);
+  }, [isLocalHostSession, pushToast]);
 
   const triggerFault = useCallback(
     (machineId: string, faultType: FaultType) => {
@@ -529,7 +551,7 @@ export function FleetProvider({ children }: { children: ReactNode }) {
       const target = simState.machines.find((m) => m.id === machineId);
       if (!target) return;
 
-      if (machineId === 'HOST-PC') {
+      if (machineId === 'HOST-PC' || machineId === 'CLOUD-SRV') {
         setIsScanningLaptop(false);
         setLaptopHostSnapshot(null);
       }

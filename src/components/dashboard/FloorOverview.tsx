@@ -1,12 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import {
   Activity,
   Flame,
   Laptop,
   Plus,
   RotateCcw,
+  Server,
   SlidersHorizontal,
   Zap,
 } from 'lucide-react';
@@ -14,6 +15,18 @@ import { AddMachineModal } from '@/components/dashboard/AddMachineModal';
 import { MachineCard } from '@/components/dashboard/MachineCard';
 import { useFleet } from '@/context/FleetContext';
 import type { FaultType, MachineStatus } from '@/types/industrial';
+
+const emptySubscribe = () => () => {};
+
+function useIsLocalhostClient(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () =>
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1',
+    () => false,
+  );
+}
 
 const STATUS_PRIORITY: Record<MachineStatus, number> = {
   critical: 0,
@@ -49,6 +62,7 @@ export function FloorOverview() {
 
   const [showSensorNumbers, setShowSensorNumbers] = useState<boolean>(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState<boolean>(false);
+  const isLocalhost = useIsLocalhostClient();
 
   const sortedMachines = [...machines].sort(
     (a, b) => STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status],
@@ -139,15 +153,35 @@ export function FloorOverview() {
           <button
             type="button"
             onClick={toggleLaptopScan}
-            title="Safely read live CPU, RAM, and clock speed from this machine (read-only)"
+            title={
+              isLocalhost
+                ? 'Safely read live CPU, RAM, and clock speed from this laptop (read-only)'
+                : 'Cloud websites cannot read your personal laptop hardware — scans the Vercel cloud server instead (use Upload CSV for your laptop log)'
+            }
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
               isScanningLaptop
                 ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                 : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
             }`}
           >
-            <Laptop className={`h-3.5 w-3.5 ${isScanningLaptop ? 'text-emerald-600' : 'text-slate-500'}`} />
-            <span>{isScanningLaptop ? 'Stop Laptop Scan' : 'Scan This Laptop'}</span>
+            {isLocalhost ? (
+              <Laptop
+                className={`h-3.5 w-3.5 ${isScanningLaptop ? 'text-emerald-600' : 'text-slate-500'}`}
+              />
+            ) : (
+              <Server
+                className={`h-3.5 w-3.5 ${isScanningLaptop ? 'text-emerald-600' : 'text-slate-500'}`}
+              />
+            )}
+            <span>
+              {isScanningLaptop
+                ? isLocalhost
+                  ? 'Stop Laptop Scan'
+                  : 'Stop Server Scan'
+                : isLocalhost
+                  ? 'Scan This Laptop'
+                  : 'Scan Cloud Server'}
+            </span>
           </button>
 
           <button
@@ -162,15 +196,29 @@ export function FloorOverview() {
       </div>
 
       {isScanningLaptop && laptopHostSnapshot ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-xs text-emerald-950">
-          <div className="flex items-center gap-2">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs ${
+            laptopHostSnapshot.isCloudHosted || !isLocalhost
+              ? 'border-amber-200 bg-amber-50/80 text-amber-950'
+              : 'border-emerald-200 bg-emerald-50/70 text-emerald-950'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`h-2 w-2 animate-pulse rounded-full ${
+                laptopHostSnapshot.isCloudHosted || !isLocalhost
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-500'
+              }`}
+            />
             <span className="font-semibold">
-              {laptopHostSnapshot.isCloudHosted ? 'Host Server' : 'This Laptop'}:
+              {laptopHostSnapshot.isCloudHosted || !isLocalhost
+                ? 'Vercel Cloud Server (Not Your Personal Laptop):'
+                : 'This Laptop:'}
             </span>
             <span>{laptopHostSnapshot.cpuModel}</span>
           </div>
-          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-emerald-800">
+          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px]">
             <span>CPU: {laptopHostSnapshot.cpuUsagePct.toFixed(1)}%</span>
             <span>•</span>
             <span>
@@ -179,8 +227,21 @@ export function FloorOverview() {
             </span>
             <span>•</span>
             <span>Clock: {laptopHostSnapshot.avgClockMhz} MHz</span>
-            <span>•</span>
-            <span className="font-sans text-emerald-700">Read-only OS monitor</span>
+            {laptopHostSnapshot.isCloudHosted || !isLocalhost ? (
+              <>
+                <span>•</span>
+                <span className="font-sans font-medium text-amber-800">
+                  Run locally for your laptop sensors, or use Upload CSV
+                </span>
+              </>
+            ) : (
+              <>
+                <span>•</span>
+                <span className="font-sans text-emerald-700">
+                  Read-only OS monitor
+                </span>
+              </>
+            )}
           </div>
         </div>
       ) : null}
